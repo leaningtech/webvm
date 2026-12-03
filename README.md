@@ -20,7 +20,7 @@ WebVM is powered by the **CheerpX** virtualization engine, which provides:
 - Linux syscall emulator
 - Safe, sandboxed client-side execution
 
-## Build this into your app: BrowserPod
+## Add a Linux environment to your app: BrowserPod
 
 WebVM is a complete Linux machine you open in a browser tab. To put a Linux-like environment inside your own web app, playground or AI agent, with near-instant starts and Node.js, npm, git and bash ready to use, try [BrowserPod](https://browserpod.io), our microVM for the browser (`npm install @leaningtech/browserpod`).
 
@@ -28,7 +28,7 @@ Both run on the user's device, so they complement cloud sandboxes rather than re
 
 ## Table of Contents
 
-- [Build this into your app: BrowserPod](#build-this-into-your-app-browserpod)
+- [Add a Linux environment to your app: BrowserPod](#add-a-linux-environment-to-your-app-browserpod)
 - [Networking](#networking)
 - [Development & Customization](#development--customization)
   - [Deploy to GitHub Pages](#deploy-to-github-pages)
