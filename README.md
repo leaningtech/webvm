@@ -36,6 +36,7 @@ Both run on the user's device, so they complement cloud sandboxes rather than re
 - [Claude AI Integration](#claude-ai-integration)
 - [Community & Support](#community--support)
 - [Learn More](#learn-more)
+- [How WebVM compares](#how-webvm-compares)
 - [License](#license)
 
 > [!NOTE]
@@ -241,6 +242,8 @@ This project is powered by:
 WebVM uses the [CheerpX](https://www.npmjs.com/package/@leaningtech/cheerpx) NPM package, which is updated on every release.
 
 Every build is immutable. If a specific version works well for you today, it will keep working forever.
+
+## How WebVM compares
 
 | | How programs run | What runs | Networking | Embeddable library | Licence | Where it wins |
 |---|---|---|---|---|---|---|
