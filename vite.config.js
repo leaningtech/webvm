@@ -26,6 +26,7 @@ export default defineConfig({
 				{ src: 'scrollbar.css', dest: '' },
 				{ src: 'serviceWorker.js', dest: '' },
 				{ src: 'login.html', dest: '' },
+				{ src: 'bpauth.html', dest: '' },
 				{ src: 'assets/', dest: '' },
 				{ src: 'documents/', dest: '' }
 			]
