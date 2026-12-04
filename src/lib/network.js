@@ -39,6 +39,9 @@ let browserPodState = writable("DISCONNECTED");
 // The backend the VM is connected to: null until one of them connects. The first one to connect wins, since the
 // VM keeps the sockets it opened on it.
 let activeBackend = writable(null);
+// Set the first time the VM opens a socket while no backend is connected, so that the UI can tell the user that
+// they need one
+let networkNeeded = writable(false);
 
 // The CheerpX module
 let CheerpX = null;
@@ -49,6 +52,12 @@ let routingNetwork = null;
 const ANY_ADDRESS = "0.0.0.0";
 // The network the user connected
 let backend = null;
+// Settles the sockets that wait for a backend, see deferSocket: with the backend once the user connected one, or with
+// null once they declined to
+let settleWaitingSockets = null;
+const backendReady = new Promise((resolve) => { settleWaitingSockets = resolve; });
+// Set once the user declined to connect a backend. The VM's sockets are then refused until they connect one.
+let networkDeclined = false;
 // The Tailscale network, from when the user starts logging in
 let tailscale = null;
 
@@ -127,22 +136,70 @@ async function startLogin()
 
 const tailscaleOptions = { authKey: authKey, controlUrl: controlUrl, loginUrlCb: loginUrlCb, stateUpdateCb: stateUpdateCb, netmapUpdateCb: netmapUpdateCb };
 
-// Stands in for the backend until the user connects one, which the routing network then adds and routes to. The
-// VM's sockets are refused meanwhile.
-// NOTE: The routing network leaves a null out of a bind on 0.0.0.0, so this takes no sockets once a backend is
-//       connected
+// Stands in for the backend until the user connects one, which the routing network then adds and routes to. A socket
+// the VM opens meanwhile waits for it, see deferSocket.
+// NOTE: Once a backend is connected this takes no more sockets: the routing network leaves a null out of a bind on
+//       0.0.0.0, and routes everything else to the backend
 const placeholderNetwork = {
-	TCPSocket() { return null; },
+	TCPSocket(remoteAddress, remotePort)
+	{
+		return backend ? null : deferSocket((net) => net.TCPSocket(remoteAddress, remotePort));
+	},
 	// NOTE: A server on 0.0.0.0 is left to the loopback network, and the routing network binds it on the backend once
-	//       the user connected one
-	TCPServerSocket() { return null; },
-	// NOTE: Without a backend the socket is refused, so that a bind on 0.0.0.0 fails straight away. The routing network
-	//       leaves a null out of the bind, and the datagrams the VM then sends to other addresses would go nowhere: a
-	//       DNS lookup took about 10 seconds to fail that way.
-	UDPSocket() { return backend ? null : refusedSocket(); },
+	//       the user connected one, so that starting one does not ask the user for a network
+	TCPServerSocket(localAddress, options)
+	{
+		if(backend || String(localAddress) === ANY_ADDRESS)
+			return null;
+		return deferSocket((net) => net.TCPServerSocket(localAddress, options));
+	},
+	// NOTE: The routing network sends each datagram through the socket's member on the network route picks for it, the
+	//       backend once the user connected one. So a socket that waited opens with nothing behind it, and the routing
+	//       network binds it on the backend, as it does with every socket on 0.0.0.0 when a network is added. One bound
+	//       on another address is not, and what it sends is lost.
+	// NOTE: Once the user declined, the socket is refused, so that a bind on 0.0.0.0 fails straight away. The routing
+	//       network leaves a null out of the bind, and the datagrams the VM then sends to other addresses would go
+	//       nowhere: a DNS lookup took about 10 seconds to fail that way.
+	UDPSocket(options)
+	{
+		if(backend)
+			return null;
+		return deferSocket(() => detachedSocket(options)) ?? refusedSocket();
+	},
 	// NOTE: The backends are brought up by the code that connects them, before useBackend hands them any socket
 	up() { return Promise.resolve(); }
 };
+
+// Returns a stand-in for the socket that create opens once the user connected a backend, with the same opened, closed
+// and close(). The socket is refused if the user declined to connect one.
+// NOTE: The VM waits meanwhile, and signals do not interrupt the wait for a bind, nor for a connection that the VM
+//       closed while it was opening: the kernel waits for those with signals blocked. Declining is how the user
+//       gets the VM going again.
+function deferSocket(create)
+{
+	networkNeeded.set(true);
+	if(networkDeclined)
+		return null;
+	const socket = backendReady.then((net) => net ? create(net) : null);
+	return {
+		opened: socket.then((s) => s ? s.opened : Promise.reject(new Error("Socket refused"))),
+		closed: socket.then((s) => s ? s.closed : undefined),
+		close()
+		{
+			return socket.then((s) => s ? s.close() : undefined);
+		}
+	};
+}
+
+// A UDP socket with nothing behind it: it receives nothing, and what it sends is dropped
+function detachedSocket(options)
+{
+	let resolveClosed = null;
+	const closed = new Promise((resolve) => { resolveClosed = resolve; });
+	const opened = Promise.resolve({ readable: new ReadableStream(), writable: new WritableStream(),
+		localAddress: options.localAddress, localPort: options.localPort });
+	return { opened: opened, closed: closed, close() { resolveClosed(); return Promise.resolve(); } };
+}
 
 // A socket that fails to open, which a bind treats as a refused address
 function refusedSocket()
@@ -153,6 +210,14 @@ function refusedSocket()
 	return { opened: opened, closed: Promise.resolve(), close() { return Promise.resolve(); } };
 }
 
+// The user declined to connect a backend: the sockets that wait for one are refused, and so are new ones until the
+// user connects a backend
+export function declineNetwork()
+{
+	networkDeclined = true;
+	settleWaitingSockets(null);
+}
+
 // Hands the VM's sockets to net, unless the other backend connected first: net is then left unused
 function useBackend(kind, net)
 {
@@ -161,6 +226,7 @@ function useBackend(kind, net)
 	backend = net;
 	routingNetwork.addNetwork(net);
 	activeBackend.set(kind);
+	settleWaitingSockets(net);
 	return true;
 }
 
@@ -399,6 +465,6 @@ export function updateButtonData(state, handleConnect) {
 
 export const networkData = { currentIp: null, connectionState: connectionState, exitNode: exitNode, loginUrl: null, dashboardUrl: dashboardUrl,
 	browserPodState: browserPodState, activeBackend: activeBackend,
-	errorMessage: null, browserPodDashboardUrl: BROWSERPOD_DASHBOARD_URL };
+	networkNeeded: networkNeeded, errorMessage: null, browserPodDashboardUrl: BROWSERPOD_DASHBOARD_URL };
 
 resetLoginPromise();
