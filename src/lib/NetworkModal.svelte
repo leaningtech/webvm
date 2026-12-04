@@ -1,6 +1,7 @@
 <script>
 	import { browser } from '$app/environment'
 	import { networkData, declineNetwork } from '$lib/network.js'
+	import { tryPlausible } from '$lib/plausible.js'
 	import PanelButton from './PanelButton.svelte';
 	import BrowserPodButton from './BrowserPodButton.svelte';
 	var networkNeeded = networkData.networkNeeded;
@@ -22,11 +23,15 @@
 		if(dontShowAgain)
 			declineNetwork();
 		else
+		{
 			visible = true;
+			tryPlausible("Network dialog shown");
+		}
 	}
 	function handleNotNow()
 	{
 		visible = false;
+		tryPlausible("Network dialog Not now");
 		declineNetwork();
 	}
 </script>

@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { browser } from '$app/environment'
+import { tryPlausible } from '$lib/plausible.js'
 
 // The backends WebVM can connect the VM to
 export const TAILSCALE = "tailscale";
@@ -252,6 +253,7 @@ function useBackend(kind, networks, route)
 	for(const net of networks)
 		routingNetwork.addNetwork(net);
 	activeBackend.set(kind);
+	tryPlausible(kind === TAILSCALE ? "Tailscale connected" : "BrowserPod connected");
 	settleWaitingSockets(route);
 	return true;
 }
@@ -324,6 +326,7 @@ export async function connectTailscale()
 	// NOTE: Logging in with an auth key produces no login URL. The login window opens before any await, which popup
 	//       blockers would refuse.
 	const w = authKey ? null : window.open("login.html", "_blank");
+	tryPlausible("Tailscale sign in");
 	connectionState.set(authKey ? "LOGINSTARTING" : "DOWNLOADING");
 	tailscale = await CheerpX.TailscaleNetwork(tailscaleOptions);
 	tailscale.up();
@@ -423,6 +426,7 @@ export async function connectBrowserPod()
 	if(CheerpX === null)
 		return;
 	networkData.errorMessage = null;
+	tryPlausible("BrowserPod sign in");
 	if(sessionKey === null)
 	{
 		// We only learn when a sign in succeeds, so while the popup is open the button keeps offering to connect.
