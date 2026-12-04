@@ -12,6 +12,12 @@ export default defineConfig({
 	build: {
 		target: "es2022"
 	},
+	esbuild: {
+		// Keep non-ASCII characters escaped in the output. Font Awesome icons are Private Use Area
+		// codepoints and CSS is served without a charset, so raw UTF-8 is decoded as windows-1252
+		// when the fetch has no encoding hint from the document, e.g. when initiated by DevTools
+		charset: "ascii"
+	},
 	plugins: [
 		sveltekit(),
 		viteStaticCopy({
