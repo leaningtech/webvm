@@ -13,8 +13,21 @@ let dashboardUrl = controlUrl ? null : "https://login.tailscale.com/admin/machin
 let resolveLogin = null;
 let rejectLogin = null;
 let loginPromise = null;
+// The state of the Tailscale connection
 let connectionState = writable("DISCONNECTED");
 let exitNode = writable(false);
+
+// The CheerpX module
+let CheerpX = null;
+// The network the VM gets at boot: the loopback network for 127.0.0.0/8, and for everything else placeholderNetwork
+// until the user connects a backend, and then the backend
+let routingNetwork = null;
+// The address a server binds to accept connections on every network
+const ANY_ADDRESS = "0.0.0.0";
+// The network the user connected
+let backend = null;
+// The Tailscale network, from when the user starts logging in
+let tailscale = null;
 
 function resetLoginPromise()
 {
@@ -55,6 +68,7 @@ function stateUpdateCb(state)
 	{
 		case 6 /*Running*/:
 		{
+			useBackend(tailscale);
 			connectionState.set("CONNECTED");
 			break;
 		}
@@ -79,12 +93,86 @@ function netmapUpdateCb(map)
 	}
 }
 
-export async function startLogin()
+async function startLogin()
 {
 	connectionState.set("LOGINSTARTING");
 	const url = await loginPromise;
 	networkData.loginUrl = url;
 	return url;
+}
+
+const tailscaleOptions = { authKey: authKey, controlUrl: controlUrl, loginUrlCb: loginUrlCb, stateUpdateCb: stateUpdateCb, netmapUpdateCb: netmapUpdateCb };
+
+// Stands in for the backend until the user connects one, which the routing network then adds and routes to. The
+// VM's sockets are refused meanwhile.
+// NOTE: The routing network leaves a null out of a bind on 0.0.0.0, so this takes no sockets once a backend is
+//       connected
+const placeholderNetwork = {
+	TCPSocket() { return null; },
+	// NOTE: A server on 0.0.0.0 is left to the loopback network, and the routing network binds it on the backend once
+	//       the user connected one
+	TCPServerSocket() { return null; },
+	// NOTE: Without a backend the socket is refused, so that a bind on 0.0.0.0 fails straight away. The routing network
+	//       leaves a null out of the bind, and the datagrams the VM then sends to other addresses would go nowhere: a
+	//       DNS lookup took about 10 seconds to fail that way.
+	UDPSocket() { return backend ? null : refusedSocket(); },
+	// NOTE: The backends are brought up by the code that connects them, before useBackend hands them any socket
+	up() { return Promise.resolve(); }
+};
+
+// A socket that fails to open, which a bind treats as a refused address
+function refusedSocket()
+{
+	const opened = Promise.reject(new Error("Socket refused"));
+	// NOTE: Marks the rejection as handled, the routing network only waits for it after the other members of a bind
+	opened.catch(() => {});
+	return { opened: opened, closed: Promise.resolve(), close() { return Promise.resolve(); } };
+}
+
+// Hands the VM's sockets to net
+function useBackend(net)
+{
+	if(backend !== null)
+		return;
+	backend = net;
+	routingNetwork.addNetwork(net);
+}
+
+// Returns the networkInterface for Linux.create, with the CheerpX module that creates the backends. 127.0.0.0/8 goes to
+// a loopback network in the browser, which needs no backend, and everything else to the backend once the user
+// connected one.
+export async function createNetworkInterface(cheerpX)
+{
+	CheerpX = cheerpX;
+	const loopback = await cheerpX.StreamNetwork({});
+	routingNetwork = await cheerpX.RoutingNetwork({
+		networks: [loopback, placeholderNetwork],
+		route: (protocol, address, port) => address.startsWith("127.") ? loopback : (backend ?? placeholderNetwork)
+	});
+	return routingNetwork;
+}
+
+export async function connectTailscale()
+{
+	if(CheerpX === null)
+		return;
+	// NOTE: Logging in with an auth key produces no login URL. The login window opens before any await, which popup
+	//       blockers would refuse.
+	const w = authKey ? null : window.open("login.html", "_blank");
+	connectionState.set(authKey ? "LOGINSTARTING" : "DOWNLOADING");
+	tailscale = await CheerpX.TailscaleNetwork(tailscaleOptions);
+	tailscale.up();
+	if(w === null)
+		return;
+	try
+	{
+		w.location.href = await startLogin();
+	}
+	catch(e)
+	{
+		w.close();
+		console.warn(e);
+	}
 }
 
 async function handleCopyIP(event)
@@ -106,11 +194,12 @@ async function handleCopyIP(event)
 	}
 }
 
+
 export function updateButtonData(state, handleConnect) {
 	switch(state) {
 		case "DISCONNECTED":
 			return {
-				buttonText: "Connect to Tailscale",
+				buttonText: "Connect via Tailscale",
 				isClickable: true,
 				clickHandler: handleConnect,
 				clickUrl: null,
@@ -183,8 +272,6 @@ export function updateButtonData(state, handleConnect) {
 	}
 }
 
-export const networkInterface = { authKey: authKey, controlUrl: controlUrl, loginUrlCb: loginUrlCb, stateUpdateCb: stateUpdateCb, netmapUpdateCb: netmapUpdateCb };
-
-export const networkData = { currentIp: null, connectionState: connectionState, exitNode: exitNode, loginUrl: null, dashboardUrl: dashboardUrl }
+export const networkData = { currentIp: null, connectionState: connectionState, exitNode: exitNode, loginUrl: null, dashboardUrl: dashboardUrl };
 
 resetLoginPromise();

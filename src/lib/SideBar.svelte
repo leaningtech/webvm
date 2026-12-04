@@ -104,7 +104,7 @@
 				<slot></slot>
 			</InformationTab>
 		{:else if activeInfo === 'Networking'}
-			<NetworkingTab on:connect/>
+			<NetworkingTab/>
 		{:else if activeInfo === 'CPU'}
 			<CpuTab/>
 		{:else if activeInfo === 'Disk'}

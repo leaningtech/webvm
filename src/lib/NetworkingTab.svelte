@@ -1,18 +1,11 @@
 <script>
-	import { networkData, startLogin, updateButtonData } from '$lib/network.js'
-	import { createEventDispatcher } from 'svelte';
+	import { networkData, updateButtonData, connectTailscale } from '$lib/network.js'
 	import PanelButton from './PanelButton.svelte';
-	var dispatch = createEventDispatcher();
 	var connectionState = networkData.connectionState;
 	var exitNode = networkData.exitNode;
 
-	function handleConnect() {
-		connectionState.set("DOWNLOADING");
-		dispatch('connect');
-	}
-
 	let buttonData = null;
-	$: buttonData = updateButtonData($connectionState, handleConnect);
+	$: buttonData = updateButtonData($connectionState, connectTailscale);
 </script>
 <h1 class="text-lg font-bold">Networking</h1>
 <PanelButton buttonImage="assets/tailscale.svg" clickUrl={buttonData.clickUrl} clickHandler={buttonData.clickHandler} rightClickHandler={buttonData.rightClickHandler} buttonTooltip={buttonData.buttonTooltip} buttonText={buttonData.buttonText}>
