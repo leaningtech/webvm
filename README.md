@@ -20,8 +20,15 @@ WebVM is powered by the **CheerpX** virtualization engine, which provides:
 - Linux syscall emulator
 - Safe, sandboxed client-side execution
 
+## Add a Linux environment to your app: BrowserPod
+
+WebVM is a complete Linux machine you open in a browser tab. To put a Linux-like environment inside your own web app, playground or AI agent, with near-instant starts and Node.js, npm, git and bash ready to use, try [BrowserPod](https://browserpod.io), our microVM for the browser (`npm install @leaningtech/browserpod`).
+
+Both run on the user's device, so they complement cloud sandboxes rather than replace them.
+
 ## Table of Contents
 
+- [Add a Linux environment to your app: BrowserPod](#add-a-linux-environment-to-your-app-browserpod)
 - [Networking](#networking)
 - [Development & Customization](#development--customization)
   - [Deploy to GitHub Pages](#deploy-to-github-pages)
@@ -29,6 +36,7 @@ WebVM is powered by the **CheerpX** virtualization engine, which provides:
 - [Claude AI Integration](#claude-ai-integration)
 - [Community & Support](#community--support)
 - [Learn More](#learn-more)
+- [How WebVM compares](#how-webvm-compares)
 - [License](#license)
 
 > [!NOTE]
@@ -234,6 +242,16 @@ This project is powered by:
 WebVM uses the [CheerpX](https://www.npmjs.com/package/@leaningtech/cheerpx) NPM package, which is updated on every release.
 
 Every build is immutable. If a specific version works well for you today, it will keep working forever.
+
+## How WebVM compares
+
+| | How programs run | What runs | Networking | Embeddable library | Licence | Where it wins |
+|---|---|---|---|---|---|---|
+| **WebVM / CheerpX** | x86 binaries JIT-compiled to WebAssembly by CheerpX, with a Linux syscall emulator | Unmodified x86 Debian, including native toolchains such as gcc and Python | Tailscale: your private network, and the internet through an exit node | [`@leaningtech/cheerpx`](https://www.npmjs.com/package/@leaningtech/cheerpx) | CheerpX Community License | Full unmodified x86 Linux in a tab, with a ready-made page you can fork and deploy |
+| **[BrowserPod](https://browserpod.io)** | A Linux-like kernel in WebAssembly | Node.js, Rust, Python (preview), npm, git, bash | Page `fetch()` to CORS-enabled origins; BrowserPod Edge adds TCP and public URLs for servers in the pod | [`@leaningtech/browserpod`](https://www.npmjs.com/package/@leaningtech/browserpod) | BrowserPod Community Licence: free for any use, with attribution | Embedding a dev environment for Node.js, git and AI coding CLIs in your own product |
+| **[unkernel](https://github.com/pithings/unkernel)** | The Linux kernel compiled to WebAssembly; arm64 user programs emulated | Unmodified arm64 Alpine and Debian packages | Linux's own TCP/IP stack, through host sockets, a Wisp proxy or Tailscale | `unkernel` | SDK MIT, kernel GPL-2.0 | Real Linux kernel behaviour (`fork`, `/proc`, cgroups) and fully open-source code |
+| **[WebContainers](https://webcontainers.io)** | A Node.js-compatible runtime on the browser's JavaScript engine | Node.js toolchains; only JavaScript and WebAssembly, no native addons | Dev servers open in the page as preview URLs | `@webcontainer/api` | Free for open source and prototypes; commercial production use needs a licence | Node.js web frameworks and dev servers such as Vite and Next.js |
+| **[v86](https://github.com/copy/v86)** | A whole x86 PC emulated, with machine code JIT-compiled to WebAssembly | 32-bit x86 operating systems: Linux, BSD, DOS, older Windows | Emulated network card, through an in-browser, WebSocket, Wisp or `fetch` backend | `v86` | BSD-2-Clause | Running whole, unmodified operating systems, including non-Linux ones |
 
 ## License
 
