@@ -2,14 +2,18 @@ FROM --platform=linux/386 docker.io/i386/debian:bookworm
 ARG DEBIAN_FRONTEND=noninteractive
 
 # Debian Buster is EOL. Use the current Bookworm repositories.
-RUN apt-get clean && apt-get update && apt-get -y upgrade
-RUN apt-get -y install apt-utils gcc \
-	python3 vim unzip ruby nodejs \
-	fakeroot dbus base whiptail hexedit \
-	patch wamerican ucf manpages \
-	file luajit make lua5.3 dialog curl \
-	less cowsay netcat-openbsd \
-	xorg xfce4 xfce4-terminal dbus-x11
+# Keep index refresh and package installation in one layer so the install
+# always uses the indexes fetched by this build, and retry transient DNS/network failures.
+RUN apt-get update -o Acquire::Retries=5 -o APT::Update::Error-Mode=any \
+    && apt-get -y upgrade \
+    && apt-get -y install apt-utils gcc \
+        python3 vim unzip ruby nodejs \
+        fakeroot dbus base whiptail hexedit \
+        patch wamerican ucf manpages \
+        file luajit make lua5.3 dialog curl \
+        less cowsay netcat-openbsd \
+        xorg xfce4 xfce4-terminal dbus-x11 \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd -m user && echo "user:password" | chpasswd
 COPY --chown=user:user ./examples /home/user/examples
 RUN chmod -R +x  /home/user/examples/lua
