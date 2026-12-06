@@ -1,10 +1,10 @@
 FROM --platform=linux/386 docker.io/i386/debian:bookworm
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Debian Buster is EOL. Use the current Bookworm repositories.
-# Keep index refresh and package installation in one layer so the install
-# always uses the indexes fetched by this build, and retry transient DNS/network failures.
-RUN apt-get update -o Acquire::Retries=5 -o APT::Update::Error-Mode=any \
+# Bookworm repositories. Keep index refresh and package installation in one
+# layer and retry transient network/DNS failures.
+RUN apt-get clean \
+    && apt-get update -o Acquire::Retries=10 \
     && apt-get -y upgrade \
     && apt-get -y install apt-utils gcc \
         python3 vim unzip ruby nodejs \
@@ -14,12 +14,12 @@ RUN apt-get update -o Acquire::Retries=5 -o APT::Update::Error-Mode=any \
         less cowsay netcat-openbsd \
         xorg xfce4 xfce4-terminal dbus-x11 \
     && rm -rf /var/lib/apt/lists/*
+
 RUN useradd -m user && echo "user:password" | chpasswd
 COPY --chown=user:user ./examples /home/user/examples
-RUN chmod -R +x  /home/user/examples/lua
-# We set WORKDIR, as this gets extracted by Webvm to be used as the cwd. This is optional.
+RUN chmod -R +x /home/user/examples/lua
+
 WORKDIR /home/user/
-# We set env, as this gets extracted by Webvm. This is optional.
 ENV HOME="/home/user" TERM="xterm" USER="user" SHELL="/bin/bash" EDITOR="vim" LANG="C.UTF-8"
 RUN echo 'root:password' | chpasswd
 CMD [ "/usr/bin/startx", "/usr/bin/startxfce4"]
