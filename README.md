@@ -23,6 +23,8 @@ WebVM is powered by the **CheerpX** virtualization engine, which provides:
 ## Table of Contents
 
 - [Networking](#networking)
+  - [BrowserPod](#browserpod)
+  - [Tailscale](#tailscale)
 - [Development & Customization](#development--customization)
   - [Deploy to GitHub Pages](#deploy-to-github-pages)
   - [Local Serving & Image Configuration](#local-serving--image-configuration)
@@ -38,21 +40,43 @@ WebVM is powered by the **CheerpX** virtualization engine, which provides:
 
 ## Networking
 
-WebVM supports **Tailscale** integration. So your browser VM can reach your private network and, with an exit node, the public internet too.
+Browsers do not support TCP/UDP sockets (yet!), so WebVM connects to the outside world through one of two backends:
+
+- **BrowserPod**: sign in with GitHub and you are online. The quickest way to get going.
+- **Tailscale**: reach your private network and, with an exit node, the public internet too.
+
+Servers on `localhost` work without either of them, so you can start a web server in WebVM and talk to it from the same VM straight away.
 
 > [!NOTE]
 > Some low-level networking operations (especially ICMP used by `ping`) are not currently available in this environment. For connectivity checks, use `curl` or `wget`.
 
-### Local network
+> [!NOTE]
+> WebVM uses the first backend that connects. To switch to the other one, reload the page.
+
+### BrowserPod
+
+The first time a program tries to reach the Internet, for example `apt update` or `pip install`, WebVM offers to connect via BrowserPod. The program simply waits until you answer.
+
+1.  Click "Connect via BrowserPod", either in the dialog or in the "Networking" panel from the sidebar
+2.  Sign in with GitHub in the popup (allow popups for the site if your browser blocks it)
+3.  That's it, the program carries on
+
+A **Free** BrowserPod account gives you access to package managers and GitHub. Upgrade to a **Pro** account for full Internet access. Once connected, the button in the "Networking" panel takes you to your [BrowserPod dashboard](https://console.browserpod.io).
+
+If you would rather stay offline, click "Not now" and the program gets a connection error instead. Tick "Don't show again" to stop WebVM from asking. You can still connect from the "Networking" panel at any time.
+
+### Tailscale
+
+#### Local network
 
 1.  Open the "Networking" panel from the sidebar
-2.  Click "Connect to Tailscale"
+2.  Click "Connect via Tailscale"
 3.  Log in (create a free account at [tailscale.com](https://tailscale.com) if needed)
 4.  Click "Connect" when prompted
 
 WebVM now has access to all machines in your Tailscale network!
 
-### Internet Usage Tips
+#### Internet Usage Tips
 
 > [!TIP]
 > On slower connections there may be a short delay before initialisation. Connection status is shown as a colored dot on the button: orange = local network, green = global/internet. The button text shows your Tailscale IP address once connected.
@@ -62,7 +86,7 @@ To access the public internet from WebVM, set up an **Exit Node** on another dev
 1. Follow the [Tailscale Exit Node quickstart](https://tailscale.com/kb/1408/quick-guide-exit-nodes?tab=linux) (sections: "Advertise a device as an exit node")
 2. WebVM automatically uses the exit node once advertised
 
-### Using an Auth Key
+#### Using an Auth Key
 
 As an alternative to interactive login, add your Tailscale auth key to the URL fragment:
 
@@ -70,12 +94,12 @@ As an alternative to interactive login, add your Tailscale auth key to the URL f
 https://webvm.io/#authKey=<your-ephemeral-key>
 ```
 
-This is equivalent to Tailscale's `--login-server` option.
+This is equivalent to Tailscale's `--authkey` option.
 
 > [!TIP]
 > If you also need a custom control server, add `controlUrl` in the same URL fragment and separate values with `&`, for example: `#authKey=...&controlUrl=...`.
 
-### Self-Hosting Tailscale with Headscale
+#### Self-Hosting Tailscale with Headscale
 
 We also support [headscale](https://headscale.net/stable/), a selfhosted open source implementation of the Tailscale control server.
 Because Headscale does not add CORS headers by default, you will need a proxy in front of it. See the [Headscale reverse proxy setup docs](https://headscale.net/stable/ref/integration/reverse-proxy/#nginx) for an example.
@@ -226,6 +250,7 @@ This project is powered by:
 
 - **[CheerpX](https://cheerpx.io/)** — x86-to-WebAssembly JIT compiler | by [Leaning Technologies](https://leaningtech.com/)
 - **[xterm.js](https://xtermjs.org/)** — Web-based terminal emulator
+- **[BrowserPod](https://browserpod.io/)** — Internet access with a GitHub login
 - **[Tailscale](https://tailscale.com/)** — VPN networking layer
 - **[lwIP](https://savannah.nongnu.org/projects/lwip/)** — TCP/IP stack, compiled for the Web via [Cheerp](https://github.com/leaningtech/cheerp-meta/)
 

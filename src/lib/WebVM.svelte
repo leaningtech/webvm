@@ -2,10 +2,11 @@
 	import { onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import SideBar from '$lib/SideBar.svelte';
+	import NetworkModal from '$lib/NetworkModal.svelte';
 	import '$lib/global.css';
 	import '@xterm/xterm/css/xterm.css'
 	import '@fortawesome/fontawesome-free/css/all.min.css'
-	import { networkInterface, networkData, startLogin } from '$lib/network.js'
+	import { createNetworkInterface, setVM } from '$lib/network.js'
 	import { cpuActivity, diskActivity, cpuPercentage, diskLatency } from '$lib/activities.js'
 	import { introMessage, errorMessage, unexpectedErrorMessage } from '$lib/messages.js'
 	import { displayConfig, handleToolImpl } from '$lib/anthropic.js'
@@ -304,7 +305,7 @@
 		];
 		try
 		{
-			cx = await CheerpX.Linux.create({mounts: mountPoints, networkInterface: networkInterface});
+			cx = await CheerpX.Linux.create({mounts: mountPoints, networkInterface: await createNetworkInterface(CheerpX)});
 		}
 		catch(e)
 		{
@@ -312,6 +313,7 @@
 			printMessage([e.toString()]);
 			return;
 		}
+		setVM(cx);
 		cx.registerCallback("cpuActivity", cpuCallback);
 		cx.registerCallback("diskActivity", hddCallback);
 		cx.registerCallback("diskLatency", latencyCallback);
@@ -331,27 +333,6 @@
 		}
 	}
 	onMount(initTerminal);
-	async function handleConnect()
-	{
-		// NOTE: Logging in with an auth key produces no login URL
-		if(networkInterface.authKey)
-		{
-			networkData.connectionState.set("LOGINSTARTING");
-			cx.networkLogin();
-			return;
-		}
-		const w = window.open("login.html", "_blank");
-		cx.networkLogin();
-		try
-		{
-			w.location.href = await startLogin();
-		}
-		catch(e)
-		{
-			w.close();
-			console.warn(e);
-		}
-	}
 	async function handleReset()
 	{
 		// Be robust before initialization
@@ -376,7 +357,7 @@
 
 <main class="relative w-full h-full">
 	<div class="absolute top-0 bottom-0 left-0 right-0">
-		<SideBar on:connect={handleConnect} on:reset={handleReset} handleTool={!configObj.needsDisplay || curVT == 7 ? handleTool : null} on:sidebarPinChange={handleSidebarPinChange}>
+		<SideBar on:reset={handleReset} handleTool={!configObj.needsDisplay || curVT == 7 ? handleTool : null} on:sidebarPinChange={handleSidebarPinChange}>
 			<slot></slot>
 		</SideBar>
 		{#if configObj.needsDisplay}
@@ -386,5 +367,6 @@
 		{/if}
 		<div class="absolute top-0 bottom-0 {sideBarPinned ? 'left-[23.5rem]' : 'left-14'} right-0 p-1 scrollbar" id="console">
 		</div>
+		<NetworkModal/>
 	</div>
 </main>

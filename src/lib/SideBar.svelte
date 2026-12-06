@@ -9,6 +9,7 @@
 	import PostsTab from './PostsTab.svelte';
 	import DiscordTab from './DiscordTab.svelte';
 	import GitHubTab from './GitHubTab.svelte';
+	import BrowserCodeTab from './BrowserCodeTab.svelte';
 	import SmallButton from './SmallButton.svelte';
 	import { cpuActivity, diskActivity, aiActivity } from './activities.js';
 	const icons = [
@@ -21,6 +22,7 @@
 		{ icon: 'fas fa-book-open', info: 'Posts', activity: null },
 		{ icon: 'fab fa-discord', info: 'Discord', activity: null },
 		{ icon: 'fab fa-github', info: 'GitHub', activity: null },
+		{ icon: 'icon-browsercode', info: 'BrowserCode', activity: null },
 	];
 	let dispatch = createEventDispatcher();
 	let activeInfo = null; // Tracks currently visible info.
@@ -102,7 +104,7 @@
 				<slot></slot>
 			</InformationTab>
 		{:else if activeInfo === 'Networking'}
-			<NetworkingTab on:connect/>
+			<NetworkingTab/>
 		{:else if activeInfo === 'CPU'}
 			<CpuTab/>
 		{:else if activeInfo === 'Disk'}
@@ -115,6 +117,8 @@
 			<DiscordTab/>
 		{:else if activeInfo === 'GitHub'}
 			<GitHubTab/>
+		{:else if activeInfo === 'BrowserCode'}
+			<BrowserCodeTab/>
 		{:else}
 			<p>TODO: {activeInfo}</p>
 		{/if}
@@ -128,7 +132,7 @@
 			</div>
 			<hr class="border-t border-solid border-gray-300">
 			<div class="pt-1 pb-1">
-				<a href="https://leaningtech.com/" target="”_blank”">© 2022-2025 Leaning Technologies</a>
+				<a href="https://leaningtech.com/" target="_blank">© 2022-2026 Leaning Technologies</a>
 			</div>
 		</div>
 	</div>
