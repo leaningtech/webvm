@@ -1,10 +1,20 @@
 FROM --platform=linux/386 docker.io/i386/debian:bookworm
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Bookworm repositories. Keep index refresh and package installation in one
-# layer and retry transient network/DNS failures.
-RUN apt-get clean \
-    && apt-get update -o Acquire::Retries=10 \
+# Make package repositories deterministic and resilient to transient GitHub runner DNS outages.
+RUN rm -f /etc/apt/sources.list \
+    && mkdir -p /etc/apt/sources.list.d \
+    && printf '%s\n' \
+       'deb https://deb.debian.org/debian bookworm main contrib non-free non-free-firmware' \
+       'deb https://deb.debian.org/debian bookworm-updates main contrib non-free non-free-firmware' \
+       'deb https://deb.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware' \
+       > /etc/apt/sources.list.d/debian.sources \
+    && for attempt in 1 2 3 4 5 6 7 8 9 10; do \
+         apt-get clean && \
+         apt-get update -o Acquire::Retries=10 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+         && break; \
+         rc=$?; echo "APT update failed (attempt $attempt), retrying..."; sleep 10; \
+       done; test ${rc:-0} -eq 0 \
     && apt-get -y upgrade \
     && apt-get -y install apt-utils gcc \
         python3 vim unzip ruby nodejs \
