@@ -1,12 +1,7 @@
-FROM --platform=linux/386 docker.io/i386/debian:buster
+FROM --platform=linux/386 docker.io/i386/debian:bookworm
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Point APT to the archived mirrors (Buster is EOL)
-RUN echo "deb [trusted=yes] http://archive.debian.org/debian buster main contrib non-free" \
-  > /etc/apt/sources.list && \
-	echo "deb [trusted=yes] http://archive.debian.org/debian-security buster/updates main" \
-	>> /etc/apt/sources.list
-
+# Debian Buster is EOL. Use the current Bookworm repositories.
 RUN apt-get clean && apt-get update && apt-get -y upgrade
 RUN apt-get -y install apt-utils gcc \
 	python3 vim unzip ruby nodejs \
@@ -23,4 +18,4 @@ WORKDIR /home/user/
 # We set env, as this gets extracted by Webvm. This is optional.
 ENV HOME="/home/user" TERM="xterm" USER="user" SHELL="/bin/bash" EDITOR="vim" LANG="C.UTF-8"
 RUN echo 'root:password' | chpasswd
-CMD [  "/usr/bin/startx", "/usr/bin/startxfce4"]
+CMD [ "/usr/bin/startx", "/usr/bin/startxfce4"]
