@@ -6,8 +6,12 @@ import { tryPlausible } from '$lib/plausible.js';
 import Anthropic from '@anthropic-ai/sdk';
 
 var client = null;
+// The conversation as sent to the API
 var messages = [];
+// What the panel shows, kept separately so errors never end up in the API history
+var displayItems = [];
 var stopFlag = false;
+var currentStream = null;
 var lastScreenshot = null;
 var screenshotCanvas = null;
 var screenshotCtx = null;
@@ -15,9 +19,7 @@ var screenshotCtx = null;
 export function setApiKey(key)
 {
 	client = new Anthropic({apiKey: key, dangerouslyAllowBrowser: true});
-	// Reset messages
-	messages = []
-	messageList.set(messages);
+	clearMessageHistory();
 	localStorage.setItem("anthropic-api-key", key);
 	apiState.set("READY");
 	tryPlausible("ClaudeAI Key");
@@ -29,187 +31,193 @@ function clearApiKey()
 	apiState.set("KEY_REQUIRED");
 }
 
-function addMessageInternal(role, content)
+function addDisplayItem(role, icon, text, isAction)
 {
-	messages.push({role: role, content: content});
-	messageList.set(messages);
+	displayItems.push({role: role, icon: icon, text: text, isAction: !!isAction});
+	messageList.set(displayItems);
 }
 
-async function sendMessages(handleTool)
+function describeToolUse(block)
+{
+	var tool = block.input || {};
+	if(tool.command)
+		return ["fa-terminal", tool.command];
+	var coords = tool.coordinate;
+	switch(tool.action)
+	{
+		case "screenshot":
+			return ["fa-desktop", "Screenshot"];
+		case "mouse_move":
+			return ["fa-mouse-pointer", `Mouse at (${coords[0]}, ${coords[1]})`];
+		case "left_click":
+			return ["fa-mouse-pointer", `Left click at (${coords[0]}, ${coords[1]})`];
+		case "right_click":
+			return ["fa-mouse-pointer", `Right click at (${coords[0]}, ${coords[1]})`];
+		case "wait":
+			return ["fa-hourglass-half", "Waiting"];
+		case "key":
+			return ["fa-keyboard", `Key press: ${tool.text}`];
+		case "type":
+			return ["fa-keyboard", "Type text"];
+		default:
+			return ["fa-screwdriver-wrench", "Use the system"];
+	}
+}
+
+function displayAssistantContent(content)
+{
+	for(const block of content)
+	{
+		if(block.type == "text")
+		{
+			addDisplayItem("assistant", "fa-robot", block.text);
+		}
+		else if(block.type == "tool_use")
+		{
+			var [icon, text] = describeToolUse(block);
+			addDisplayItem("assistant", icon, text, true);
+		}
+	}
+}
+
+function buildRequest()
+{
+	var dc = get(displayConfig);
+	var tool = dc ? { type: "computer_20250124", name: "computer", display_width_px: dc.width, display_height_px: dc.height, display_number: 1 } : { type: "bash_20250124", name: "bash" }
+	return {
+		model: 'claude-3-7-sonnet-20250219',
+		max_tokens: 2048,
+		system: "You are running on a virtualized machine. Wait some extra time after all operations to compensate for slowdown.",
+		messages: messages,
+		tools: [tool],
+		tool_choice: {type: "auto", disable_parallel_tool_use: true},
+		betas: ["computer-use-2025-01-24"],
+	};
+}
+
+// Remove all the image payloads, we don't want to send them over and over again
+function pruneScreenshots()
+{
+	for(const msg of messages)
+	{
+		if(!Array.isArray(msg.content))
+			continue;
+		for(const block of msg.content)
+		{
+			if(block.type == "tool_result" && Array.isArray(block.content) && block.content.length && block.content[0].type == "image")
+				delete block.content;
+		}
+	}
+}
+
+async function runTools(toolUses, handleTool, skipAll)
+{
+	var results = [];
+	for(const block of toolUses)
+	{
+		var result = { type: "tool_result", tool_use_id: block.id };
+		if(skipAll || stopFlag)
+		{
+			result.is_error = true;
+			result.content = stopFlag ? "Not executed: the user stopped the AI." : "Not executed";
+			results.push(result);
+			continue;
+		}
+		var response = await handleTool(block.input);
+		if(response instanceof Error)
+		{
+			console.warn(`Tool error: ${response.message}`);
+			result.is_error = true;
+			result.content = response.message;
+		}
+		else if(response != null)
+		{
+			result.content = response;
+		}
+		results.push(result);
+	}
+	return results;
+}
+
+async function runConversation(handleTool)
 {
 	aiActivity.set(true);
 	try
 	{
-		var dc = get(displayConfig);
-		var tool = dc ? { type: "computer_20250124", name: "computer", display_width_px: dc.width, display_height_px: dc.height, display_number: 1 } : { type: "bash_20250124", name: "bash" }
-		const config = {max_tokens: 2048,
-									messages: messages,
-									system: "You are running on a virtualized machine. Wait some extra time after all operations to compensate for slowdown.",
-									model: 'claude-3-7-sonnet-20250219',
-									tools: [tool],
-									tool_choice: {type: "auto", disable_parallel_tool_use: true},
-									betas: ["computer-use-2025-01-24"]
-								};
-		const response = await client.beta.messages.create(config);
-		if(stopFlag)
+		while(!stopFlag)
 		{
-			aiActivity.set(false);
-			return;
-		}
-		// Remove all the image payloads, we don't want to send them over and over again
-		for(var i=0;i<messages.length;i++)
-		{
-			var c = messages[i].content;
-			if(Array.isArray(c))
+			currentStream = client.beta.messages.stream(buildRequest());
+			const response = await currentStream.finalMessage();
+			currentStream = null;
+			pruneScreenshots();
+			messages.push({role: "assistant", content: response.content});
+			displayAssistantContent(response.content);
+			var toolUses = response.content.filter((block) => block.type == "tool_use");
+			if(toolUses.length == 0)
 			{
-				if(c[0].type == "tool_result" && c[0].content && c[0].content[0].type == "image")
-					delete c[0].content;
+				if(response.stop_reason == "end_turn")
+					tryPlausible("ClaudeAI Success");
+				else if(response.stop_reason == "max_tokens")
+					addDisplayItem("error", "fa-triangle-exclamation", "The response was cut off");
+				return;
 			}
-		}
-		var content = response.content;
-		// Be robust to multiple response
-		for(var i=0;i<content.length;i++)
-		{
-			var c = content[i];
-			if(c.type == "text")
-			{
-				addMessageInternal(response.role, c.text);
-			}
-			else if(c.type == "tool_use")
-			{
-				addMessageInternal(response.role, [c]);
-				var commandResponse = await handleTool(c.input);
-				var responseObj = {type: "tool_result", tool_use_id: c.id };
-				if(commandResponse != null)
-				{
-					if(commandResponse instanceof Error)
-					{
-						console.warn(`Tool error: ${commandResponse.message}`);
-						responseObj.content = commandResponse.message;
-						responseObj.is_error = true;
-					}
-					else
-					{
-						responseObj.content = commandResponse;
-					}
-				}
-				addMessageInternal("user", [responseObj]);
-				if(stopFlag)
-				{
-					// Maintain state consitency by stopping after adding a valid response
-					aiActivity.set(false);
-					return;
-				}
-				sendMessages(handleTool);
-			}
-			else if(c.type == "thinking")
-			{
-				addMessageInternal(response.role, [c]);
-			}
-			else
-			{
-				console.warn(`Invalid response type: ${c.type}`);
-			}
-		}
-		if(response.stop_reason == "end_turn")
-		{
-			tryPlausible("ClaudeAI Success");
-			aiActivity.set(false);
+			// Every tool call needs a result in the next request, even when we do not run it
+			var results = await runTools(toolUses, handleTool, response.stop_reason != "tool_use");
+			messages.push({role: "user", content: results});
 		}
 	}
 	catch(e)
 	{
+		currentStream = null;
+		if(e instanceof Anthropic.APIUserAbortError)
+			return;
 		tryPlausible("ClaudeAI Error");
-		if(e.status == 401)
+		if(e instanceof Anthropic.AuthenticationError)
 		{
-			addMessageInternal('error', 'Invalid API key');
+			addDisplayItem("error", "fa-triangle-exclamation", "Invalid API key");
 			clearApiKey();
 		}
 		else
 		{
-			addMessageInternal('error', e.error.error.message);
+			var message = e.error && e.error.error && e.error.error.message ? e.error.error.message : e.message;
+			addDisplayItem("error", "fa-triangle-exclamation", message);
 		}
-			
+	}
+	finally
+	{
+		aiActivity.set(false);
 	}
 }
 
 export function addMessage(text, handleTool)
 {
-	addMessageInternal('user', text);
-	sendMessages(handleTool);
+	messages.push({role: "user", content: text});
+	addDisplayItem("user", "fa-user", text);
+	runConversation(handleTool);
 	tryPlausible("ClaudeAI Use");
 }
 
 export function clearMessageHistory() {
 	messages.length = 0;
-	messageList.set(messages);
+	displayItems.length = 0;
+	messageList.set(displayItems);
+	lastScreenshot = null;
 }
 
 export function forceStop() {
-    stopFlag = true;
-    return new Promise((resolve) => {
-        const unsubscribe = aiActivity.subscribe((value) => {
-            if (!value) {
-                unsubscribe();
+	stopFlag = true;
+	// Abort the request in flight instead of waiting for it to complete
+	if(currentStream)
+		currentStream.abort();
+	return new Promise((resolve) => {
+		const unsubscribe = aiActivity.subscribe((value) => {
+			if (!value) {
+				unsubscribe();
 				stopFlag = false;
-                resolve();
-            }
-        });
-    });
-}
-
-export function getMessageDetails(msg) {
-	const isToolUse = Array.isArray(msg.content) && msg.content[0].type === "tool_use";
-	const isToolResult = Array.isArray(msg.content) && msg.content[0].type === "tool_result";
-	const isThinking = Array.isArray(msg.content) && msg.content[0].type === "thinking";
-	let icon = "";
-	let messageContent = "";
-
-	if (isToolUse) {
-		let tool = msg.content[0].input;
-		if (tool.action === "screenshot") {
-			icon = "fa-desktop";
-			messageContent = "Screenshot";
-		} else if (tool.action === "mouse_move") {
-			icon = "fa-mouse-pointer";
-			var coords = tool.coordinate;
-			messageContent = `Mouse at (${coords[0]}, ${coords[1]})`;
-		} else if (tool.action === "left_click") {
-			icon = "fa-mouse-pointer";
-			var coords = tool.coordinate;
-			messageContent = `Left click at (${coords[0]}, ${coords[1]})`;
-		} else if (tool.action === "right_click") {
-			icon = "fa-mouse-pointer";
-			var coords = tool.coordinate;
-			messageContent = `Right click at (${coords[0]}, ${coords[1]})`;
-		} else if (tool.action === "wait") {
-			icon = "fa-hourglass-half";
-			messageContent = "Waiting";
-		} else if (tool.action === "key") {
-			icon = "fa-keyboard";
-			messageContent = `Key press: ${tool.text}`;
-		} else if (tool.action === "type") {
-			icon = "fa-keyboard";
-			messageContent = "Type text";
-		} else {
-			icon = "fa-screwdriver-wrench";
-			messageContent = "Use the system";
-		}
-	} else if (isThinking) {
-		icon = "fa-brain";
-		messageContent = "Thinking...";
-	} else {
-		icon = msg.role === "user" ? "fa-user" : "fa-robot";
-		messageContent = msg.content;
-	}
-
-	return {
-		isToolUse,
-		isToolResult,
-		icon,
-		messageContent,
-		role: msg.role
-	};
+				resolve();
+			}
+		});
+	});
 }
 
 async function yieldHelper(timeout)
@@ -496,7 +504,7 @@ function initialize()
 }
 
 export const apiState = writable("KEY_REQUIRED");
-export const messageList = writable(messages);
+export const messageList = writable(displayItems);
 export const currentMessage = writable("");
 export const displayConfig = writable(null);
 

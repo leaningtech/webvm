@@ -1,5 +1,5 @@
 <script>
-	import { apiState, setApiKey, addMessage, clearMessageHistory, forceStop, messageList, currentMessage, getMessageDetails } from '$lib/anthropic.js';
+	import { apiState, setApiKey, addMessage, clearMessageHistory, forceStop, messageList, currentMessage } from '$lib/anthropic.js';
 	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import PanelButton from './PanelButton.svelte';
@@ -84,13 +84,8 @@
 	<div class="flex grow overflow-y-scroll scrollbar" use:scrollMessage={$messageList}>
 		<div class="h-full w-full">
 			<div class="w-full min-h-full flex flex-col gap-2 justify-end bg-neutral-600" id="message-list">
-				{#each $messageList as msg}
-					{@const details = getMessageDetails(msg)}
-					{#if details.isToolUse}
-						<p class="bg-neutral-700 p-2 rounded-md italic"><i class='fas {details.icon} w-6 mr-2 text-center'></i>{details.messageContent}</p>
-					{:else if !details.isToolResult}
-						<p class="{msg.role == 'error' ? 'bg-red-900' : 'bg-neutral-700'} p-2 rounded-md whitespace-pre-wrap"><i class='fas {details.icon} w-6 mr-2 text-center'></i>{details.messageContent}</p>
-					{/if}
+				{#each $messageList as item}
+					<p class="{item.role == 'error' ? 'bg-red-900' : 'bg-neutral-700'} p-2 rounded-md whitespace-pre-wrap" class:italic={item.isAction}><i class='fas {item.icon} w-6 mr-2 text-center'></i>{item.text}</p>
 				{/each}
 			</div>
 		</div>
