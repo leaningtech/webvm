@@ -50,8 +50,6 @@ async function sendMessages(handleTool)
 									tool_choice: {type: "auto", disable_parallel_tool_use: true},
 									betas: ["computer-use-2025-01-24"]
 								};
-		if(get(enableThinking))
-			config.thinking = { type: "enabled", budget_tokens: 1024 };
 		const response = await client.beta.messages.create(config);
 		if(stopFlag)
 		{
@@ -501,7 +499,6 @@ export const apiState = writable("KEY_REQUIRED");
 export const messageList = writable(messages);
 export const currentMessage = writable("");
 export const displayConfig = writable(null);
-export const enableThinking = writable(false);
 
 if(browser)
 	initialize();
