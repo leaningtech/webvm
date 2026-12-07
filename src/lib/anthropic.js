@@ -63,6 +63,8 @@ function describeToolUse(block)
 			return ["fa-terminal", input.command ? input.command : "Restart shell"];
 		case "screenshot":
 			return ["fa-desktop", "Screenshot"];
+		case "zoom":
+			return ["fa-magnifying-glass-plus", `Zoom on (${input.region})`];
 		case "mouse_move":
 			return ["fa-arrow-pointer", `Mouse${at}`];
 		case "left_click":
@@ -118,15 +120,13 @@ function displayAssistantContent(content)
 	}
 }
 
-// Toolset members we do not implement yet, so that the model does not try them
-const unsupportedActions = {};
-for(const name of ["zoom", "scroll"])
-	unsupportedActions[name] = { enabled: false };
-
 function buildRequest()
 {
 	var dc = get(displayConfig);
-	var tool = dc ? { type: "computer_toolset_20260801", configs: unsupportedActions } : { type: "bash_20250124", name: "bash" };
+	// CheerpX does not handle wheel events, so scrolling would silently do nothing. With the
+	// member disabled the model falls back to the keyboard, such as Page_Up and Page_Down.
+	var computerTool = { type: "computer_toolset_20260801", configs: { scroll: { enabled: false } } };
+	var tool = dc ? computerTool : { type: "bash_20250124", name: "bash" };
 	return {
 		model: MODEL.id,
 		// Streaming avoids HTTP timeouts on long turns, so we can afford a generous cap
@@ -546,6 +546,24 @@ async function handleComputerTool(name, input)
 				lastScreenshot = dataUrl;
 				return imageContent(dataUrl);
 			}
+		}
+		case "zoom":
+		{
+			var region = input.region;
+			if(!Array.isArray(region) || region.length != 4)
+				return new Error("Error: Invalid region, expected [x0, y0, x1, y1]");
+			var [x0, y0, x1, y1] = region.map(Number);
+			x0 = Math.max(0, x0);
+			y0 = Math.max(0, y0);
+			x1 = Math.min(dc.width, x1);
+			y1 = Math.min(dc.height, y1);
+			if(!(x1 > x0 && y1 > y0))
+				return new Error("Error: Empty zoom region");
+			// Fit the region within the usual screenshot size, preserving the aspect ratio
+			var scale = Math.min(dc.width / (x1 - x0), dc.height / (y1 - y0));
+			var w = Math.max(1, Math.round((x1 - x0) * scale));
+			var h = Math.max(1, Math.round((y1 - y0) * scale));
+			return imageContent(captureRegion(x0, y0, x1, y1, w, h));
 		}
 		case "mouse_move":
 		{
