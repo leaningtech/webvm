@@ -119,8 +119,6 @@
 			<GitHubTab/>
 		{:else if activeInfo === 'BrowserCode'}
 			<BrowserCodeTab/>
-		{:else}
-			<p>TODO: {activeInfo}</p>
 		{/if}
 
 		<div class="mt-auto text-sm text-gray-300">
