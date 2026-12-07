@@ -12,6 +12,9 @@
 	{
 		if(e.key != "Enter")
 			return;
+		// Setting the key swaps in the prompt textarea and focuses it before the default
+		// action runs, so the newline would end up in the prompt
+		e.preventDefault();
 		var value = e.target.value;
 		if(value == "")
 			return;
