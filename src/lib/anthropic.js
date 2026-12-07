@@ -183,6 +183,18 @@ async function runConversation(handleTool)
 			currentStream = client.beta.messages.stream(buildRequest());
 			const response = await currentStream.finalMessage();
 			currentStream = null;
+			if(response.stop_reason == "refusal")
+			{
+				// Partial output of a refused response must be discarded, not echoed back. The
+				// refused prompt stays in the history though, so the next one would likely be
+				// refused as well.
+				var text = "Claude declined this request. Clear the conversation to start over.";
+				if(response.stop_details && response.stop_details.explanation)
+					text += "\n" + response.stop_details.explanation;
+				addDisplayItem("error", "fa-ban", text);
+				tryPlausible("ClaudeAI Refusal");
+				return;
+			}
 			var content = response.content;
 			messages.push({role: "assistant", content: content});
 			displayAssistantContent(content);
