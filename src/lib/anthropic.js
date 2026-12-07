@@ -5,16 +5,31 @@ import { tryPlausible } from '$lib/plausible.js';
 
 import Anthropic from '@anthropic-ai/sdk';
 
+// Effort levels are calibrated per model, so they travel together. Anthropic's computer use
+// results for Sonnet 5.5 are at "high", which is also its default.
+const MODEL = { id: "claude-sonnet-5-5", effort: "high" };
+// Progress notes between tool calls come back as thinking blocks on this model, and are
+// only readable with the "updates" display.
+const BETAS = ["thinking-display-updates-2026-08-18"];
+const SYSTEM_PROMPT = "You are running on a virtualized machine. Wait some extra time after all operations to compensate for slowdown.";
+// Exact text the API expects for the actions of a batch that follow a failed one
+const SKIPPED_ACTION = "Not executed: an earlier computer action in this turn failed.";
+
 var client = null;
-// The conversation as sent to the API
+// The conversation as sent to the API. It is append-only: the model's thinking blocks are
+// bound to the exact history that produced them, so editing earlier turns (as we used to
+// do to drop old screenshots) would invalidate them.
 var messages = [];
-// What the panel shows, kept separately so errors never end up in the API history
+// What the panel shows, kept separately so errors and notes never end up in the API history
 var displayItems = [];
 var stopFlag = false;
 var currentStream = null;
 var lastScreenshot = null;
 var screenshotCanvas = null;
 var screenshotCtx = null;
+// Cursor position in screenshot coordinates, as last set by the AI. We track it ourselves
+// so that user movements do not throw off clicks without explicit coordinates.
+var cursorPos = null;
 
 export function setApiKey(key)
 {
@@ -39,26 +54,26 @@ function addDisplayItem(role, icon, text, isAction)
 
 function describeToolUse(block)
 {
-	var tool = block.input || {};
-	if(tool.command)
-		return ["fa-terminal", tool.command];
-	var coords = tool.coordinate;
-	switch(tool.action)
+	var input = block.input || {};
+	var at = Array.isArray(input.coordinate) ? ` at (${input.coordinate[0]}, ${input.coordinate[1]})` : "";
+	switch(block.name)
 	{
+		case "bash":
+			return ["fa-terminal", input.command ? input.command : "Restart shell"];
 		case "screenshot":
 			return ["fa-desktop", "Screenshot"];
 		case "mouse_move":
-			return ["fa-mouse-pointer", `Mouse at (${coords[0]}, ${coords[1]})`];
+			return ["fa-arrow-pointer", `Mouse${at}`];
 		case "left_click":
-			return ["fa-mouse-pointer", `Left click at (${coords[0]}, ${coords[1]})`];
+			return ["fa-computer-mouse", `Left click${at}`];
 		case "right_click":
-			return ["fa-mouse-pointer", `Right click at (${coords[0]}, ${coords[1]})`];
-		case "wait":
-			return ["fa-hourglass-half", "Waiting"];
-		case "key":
-			return ["fa-keyboard", `Key press: ${tool.text}`];
+			return ["fa-computer-mouse", `Right click${at}`];
 		case "type":
 			return ["fa-keyboard", "Type text"];
+		case "key":
+			return ["fa-keyboard", `Key press: ${input.text}`];
+		case "wait":
+			return ["fa-hourglass-half", "Waiting"];
 		default:
 			return ["fa-screwdriver-wrench", "Use the system"];
 	}
@@ -72,6 +87,12 @@ function displayAssistantContent(content)
 		{
 			addDisplayItem("assistant", "fa-robot", block.text);
 		}
+		else if(block.type == "thinking")
+		{
+			// Thinking text is empty unless the block carries a progress note
+			if(block.thinking)
+				addDisplayItem("assistant", "fa-brain", block.thinking, true);
+		}
 		else if(block.type == "tool_use")
 		{
 			var [icon, text] = describeToolUse(block);
@@ -80,59 +101,59 @@ function displayAssistantContent(content)
 	}
 }
 
+// Toolset members we do not implement yet, so that the model does not try them
+const unsupportedActions = {};
+for(const name of ["zoom", "middle_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down", "left_mouse_up", "cursor_position", "scroll", "hold_key"])
+	unsupportedActions[name] = { enabled: false };
+
 function buildRequest()
 {
 	var dc = get(displayConfig);
-	var tool = dc ? { type: "computer_20250124", name: "computer", display_width_px: dc.width, display_height_px: dc.height, display_number: 1 } : { type: "bash_20250124", name: "bash" }
+	var tool = dc ? { type: "computer_toolset_20260801", configs: unsupportedActions } : { type: "bash_20250124", name: "bash" };
 	return {
-		model: 'claude-3-7-sonnet-20250219',
-		max_tokens: 2048,
-		system: "You are running on a virtualized machine. Wait some extra time after all operations to compensate for slowdown.",
+		model: MODEL.id,
+		// Streaming avoids HTTP timeouts on long turns, so we can afford a generous cap
+		max_tokens: 64000,
+		system: SYSTEM_PROMPT,
 		messages: messages,
 		tools: [tool],
-		tool_choice: {type: "auto", disable_parallel_tool_use: true},
-		betas: ["computer-use-2025-01-24"],
+		// "updates" returns short progress notes between tool calls and keeps the reasoning
+		// itself hidden. Without it, the notes come back as empty thinking blocks.
+		thinking: { type: "adaptive", display: "updates" },
+		output_config: { effort: MODEL.effort },
+		betas: BETAS,
 	};
-}
-
-// Remove all the image payloads, we don't want to send them over and over again
-function pruneScreenshots()
-{
-	for(const msg of messages)
-	{
-		if(!Array.isArray(msg.content))
-			continue;
-		for(const block of msg.content)
-		{
-			if(block.type == "tool_result" && Array.isArray(block.content) && block.content.length && block.content[0].type == "image")
-				delete block.content;
-		}
-	}
 }
 
 async function runTools(toolUses, handleTool, skipAll)
 {
 	var results = [];
+	var failed = skipAll;
 	for(const block of toolUses)
 	{
 		var result = { type: "tool_result", tool_use_id: block.id };
-		if(skipAll || stopFlag)
+		// Every result for a toolset call must echo the toolset name
+		if(block.toolset_name)
+			result.toolset_name = block.toolset_name;
+		if(failed || stopFlag)
 		{
 			result.is_error = true;
-			result.content = stopFlag ? "Not executed: the user stopped the AI." : "Not executed";
+			result.content = stopFlag ? "Not executed: the user stopped the AI." : SKIPPED_ACTION;
 			results.push(result);
 			continue;
 		}
-		var response = await handleTool(block.input);
+		var response = await handleTool(block);
 		if(response instanceof Error)
 		{
 			console.warn(`Tool error: ${response.message}`);
 			result.is_error = true;
 			result.content = response.message;
+			// Batched actions build on each other, stop at the first failure
+			failed = true;
 		}
-		else if(response != null)
+		else
 		{
-			result.content = response;
+			result.content = response == null ? "OK" : response;
 		}
 		results.push(result);
 	}
@@ -149,10 +170,10 @@ async function runConversation(handleTool)
 			currentStream = client.beta.messages.stream(buildRequest());
 			const response = await currentStream.finalMessage();
 			currentStream = null;
-			pruneScreenshots();
-			messages.push({role: "assistant", content: response.content});
-			displayAssistantContent(response.content);
-			var toolUses = response.content.filter((block) => block.type == "tool_use");
+			var content = response.content;
+			messages.push({role: "assistant", content: content});
+			displayAssistantContent(content);
+			var toolUses = content.filter((block) => block.type == "tool_use");
 			if(toolUses.length == 0)
 			{
 				if(response.stop_reason == "end_turn")
@@ -201,12 +222,13 @@ export function clearMessageHistory() {
 	messages.length = 0;
 	displayItems.length = 0;
 	messageList.set(displayItems);
+	cursorPos = null;
 	lastScreenshot = null;
 }
 
 export function forceStop() {
 	stopFlag = true;
-	// Abort the request in flight instead of waiting for it to complete
+	// Abort the request in flight, a long turn could otherwise take minutes to complete
 	if(currentStream)
 		currentStream.abort();
 	return new Promise((resolve) => {
@@ -249,251 +271,296 @@ function getKmsInputElement()
 	return null;
 }
 
-export async function handleToolImpl(tool, term)
+function checkCoordinate(coord, dc)
 {
-	if(tool.command)
+	if(!Array.isArray(coord) || coord.length != 2 || typeof coord[0] != "number" || typeof coord[1] != "number")
+		return new Error("Error: Invalid coordinate, expected [x, y]");
+	if(coord[0] < 0 || coord[1] < 0 || coord[0] >= dc.width || coord[1] >= dc.height)
+		return new Error(`Error: Coordinate (${coord[0]}, ${coord[1]}) is outside the ${dc.width}x${dc.height} screen`);
+	return null;
+}
+
+// Resolve the target of a pointer action: the given coordinate, or the last known position
+function resolveCoordinate(coord, dc)
+{
+	if(coord === undefined || coord === null)
 	{
-		var sentinel = "# End of AI command";
-		var buffer = term.buffer.active;
-		// Get the current cursor position
-		var marker = term.registerMarker();
-		var startLine = marker.line;
-		marker.dispose();
-		var ret = new Promise(function(f, r)
-		{
-			var callbackDisposer = term.onWriteParsed(function()
-			{
-				var curLength = buffer.length;
-				// Accumulate the output and see if the sentinel has been printed
-				var output = "";
-				for(var i=startLine + 1;i<curLength;i++)
-				{
-					var curLine = buffer.getLine(i).translateToString(true, 0, term.cols);;
-					if(curLine.indexOf(sentinel) >= 0)
-					{
-						// We are done, cleanup and return
-						callbackDisposer.dispose();
-						return f(output);
-					}
-					output += curLine + "\n";
-				}
-			});
-		});
-		term.input(tool.command);
-		term.input("\n");
-		term.input(sentinel);
-		term.input("\n");
-		return ret;
+		if(cursorPos == null)
+			return new Error("Error: Cursor position is unknown, pass a coordinate");
+		return cursorPos;
 	}
-	else if(tool.action)
+	var err = checkCoordinate(coord, dc);
+	return err ? err : coord;
+}
+
+function mouseEventInit(coord, button)
+{
+	var dc = get(displayConfig);
+	var display = document.getElementById("display");
+	var clientRect = display.getBoundingClientRect();
+	return { clientX: coord[0] / dc.mouseMult + clientRect.left, clientY: coord[1] / dc.mouseMult + clientRect.top, button: button };
+}
+
+function dispatchMouse(type, coord, button)
+{
+	var display = document.getElementById("display");
+	display.dispatchEvent(new MouseEvent(type, mouseEventInit(coord, button)));
+	if(type == "mousemove")
+		cursorPos = coord;
+}
+
+async function clickAt(coord, button)
+{
+	dispatchMouse("mousemove", coord, 0);
+	dispatchMouse("mousedown", coord, button);
+	// This delay prevent X11 logic from debouncing the mouseup
+	await yieldHelper(60);
+	dispatchMouse("mouseup", coord, button);
+}
+
+// Draw a region of the display, in screenshot coordinates, scaled to the given size
+function captureRegion(x0, y0, x1, y1, width, height)
+{
+	var display = document.getElementById("display");
+	var dc = get(displayConfig);
+	if(screenshotCanvas == null)
 	{
-		// Desktop control
-		// TODO: We should have an explicit API to interact with CheerpX display
-		switch(tool.action)
+		screenshotCanvas = document.createElement("canvas");
+		screenshotCtx = screenshotCanvas.getContext("2d");
+	}
+	if(screenshotCanvas.width != width || screenshotCanvas.height != height)
+	{
+		screenshotCanvas.width = width;
+		screenshotCanvas.height = height;
+	}
+	// The display canvas is at the internal resolution, which is larger than or equal to the screenshot one
+	var scaleX = display.width / dc.width;
+	var scaleY = display.height / dc.height;
+	screenshotCtx.drawImage(display, x0 * scaleX, y0 * scaleY, (x1 - x0) * scaleX, (y1 - y0) * scaleY, 0, 0, width, height);
+	return screenshotCanvas.toDataURL("image/png");
+}
+
+function imageContent(dataUrl)
+{
+	// Remove prefix from the encoded data
+	var data = dataUrl.substring("data:image/png;base64,".length);
+	return [ { type: "image", source: { type: "base64", media_type: "image/png", data: data } } ];
+}
+
+async function handleComputerTool(name, input)
+{
+	var dc = get(displayConfig);
+	var textArea = getKmsInputElement();
+	switch(name)
+	{
+		case "screenshot":
 		{
-			case "screenshot":
+			// Insert a 3 seconds delay unconditionally, the reference implementation uses 2
+			await yieldHelper(3000);
+			var delayCount = 0;
+			while(1)
 			{
-				// Insert a 3 seconds delay unconditionally, the reference implementation uses 2
-				await yieldHelper(3000);
-				var delayCount = 0;
-				var display = document.getElementById("display");
-				var dc = get(displayConfig);
-				if(screenshotCanvas == null)
+				// Resize to the screenshot size computed in WebVM.svelte, which is within the model limits
+				var dataUrl = captureRegion(0, 0, dc.width, dc.height, dc.width, dc.height);
+				// Older models tended to poll the screen while waiting for something to happen
+				// TODO: Defensive check, validate if it is still needed with the toolset and remove
+				if(dataUrl == lastScreenshot && delayCount < 3)
 				{
-					screenshotCanvas = document.createElement("canvas");
-					screenshotCtx = screenshotCanvas.getContext("2d");
+					console.warn("Identical screenshot, rate limiting");
+					delayCount++;
+					// Wait some time and retry
+					await yieldHelper(5000);
+					continue;
 				}
-				if(screenshotCanvas.width != dc.width || screenshotCanvas.height != dc.height)
-				{
-					screenshotCanvas.width = dc.width;
-					screenshotCanvas.height = dc.height;
-				}
-				while(1)
-				{
-					// Resize the canvas to a Claude compatible size
-					screenshotCtx.drawImage(display, 0, 0, display.width, display.height, 0, 0, dc.width, dc.height);
-					var dataUrl = screenshotCanvas.toDataURL("image/png");
-					if(dataUrl == lastScreenshot)
-					{
-						// Delay at most 3 times
-						if(delayCount < 3)
-						{
-							// TODO: Defensive message, validate and remove
-							console.warn("Identical screenshot, rate limiting");
-							delayCount++;
-							// Wait some time and retry
-							await yieldHelper(5000);
-							continue;
-						}
-					}
-					lastScreenshot = dataUrl;
-					// Remove prefix from the encoded data
-					dataUrl = dataUrl.substring("data:image/png;base64,".length);
-					var imageSrc = { type: "base64", media_type: "image/png", data: dataUrl };
-					var contentObj = { type: "image", source: imageSrc };
-					return [ contentObj ];
-				}
-			}
-			case "mouse_move":
-			{
-				var coords = tool.coordinate;
-				var dc = get(displayConfig);
-				var mouseX = coords[0] / dc.mouseMult;
-				var mouseY = coords[1] / dc.mouseMult;
-				var display = document.getElementById("display");
-				var clientRect = display.getBoundingClientRect();
-				var me = new MouseEvent('mousemove', { clientX: mouseX + clientRect.left, clientY: mouseY + clientRect.top });
-				display.dispatchEvent(me);
-				return null;
-			}
-			case "left_click":
-			{
-				var coords = tool.coordinate;
-				var dc = get(displayConfig);
-				var mouseX = coords[0] / dc.mouseMult;
-				var mouseY = coords[1] / dc.mouseMult;
-				var display = document.getElementById("display");
-				var clientRect = display.getBoundingClientRect();
-				var me = new MouseEvent('mousedown', { clientX: mouseX + clientRect.left, clientY: mouseY + clientRect.top, button: 0 });
-				display.dispatchEvent(me);
-				// This delay prevent X11 logic from debouncing the mouseup
-				await yieldHelper(60)
-				me = new MouseEvent('mouseup', { clientX: mouseX + clientRect.left, clientY: mouseY + clientRect.top, button: 0 });
-				display.dispatchEvent(me);
-				return null;
-			}
-			case "right_click":
-			{
-				var coords = tool.coordinate;
-				var dc = get(displayConfig);
-				var mouseX = coords[0] / dc.mouseMult;
-				var mouseY = coords[1] / dc.mouseMult;
-				var display = document.getElementById("display");
-				var clientRect = display.getBoundingClientRect();
-				var me = new MouseEvent('mousedown', { clientX: mouseX + clientRect.left, clientY: mouseY + clientRect.top, button: 2 });
-				display.dispatchEvent(me);
-				// This delay prevent X11 logic from debouncing the mouseup
-				await yieldHelper(60)
-				me = new MouseEvent('mouseup', { clientX: mouseX + clientRect.left, clientY: mouseY + clientRect.top, button: 2 });
-				display.dispatchEvent(me);
-				return null;
-			}
-			case "type":
-			{
-				var str = tool.text;
-				return new Promise(async function(f, r)
-				{
-					var textArea = getKmsInputElement();
-					for(var i=0;i<str.length;i++)
-					{
-						await kmsSendChar(textArea, str[i]);
-					}
-					f(null);
-				});
-			}
-			case "key":
-			{
-				var textArea = getKmsInputElement();
-				var key = tool.text;
-				// Support arbitrary order of modifiers
-				var isCtrl = false;
-				var isAlt = false;
-				var isShift = false;
-				while(1)
-				{
-					if(key.startsWith("shift+"))
-					{
-						isShift = true;
-						key = key.substr("shift+".length);
-						var ke = new KeyboardEvent("keydown", {keyCode: 0x10});
-						textArea.dispatchEvent(ke);
-						await yieldHelper(0);
-						continue;
-					}
-					else if(key.startsWith("ctrl+"))
-					{
-						isCtrl = true;
-						key = key.substr("ctrl+".length);
-						var ke = new KeyboardEvent("keydown", {keyCode: 0x11});
-						textArea.dispatchEvent(ke);
-						await yieldHelper(0);
-						continue;
-					}
-					else if(key.startsWith("alt+"))
-					{
-						isAlt = true;
-						key = key.substr("alt+".length);
-						var ke = new KeyboardEvent("keydown", {keyCode: 0x12});
-						textArea.dispatchEvent(ke);
-						await yieldHelper(0);
-						continue;
-					}
-					break;
-				}
-				var ret = null;
-				// Dispatch single chars directly and parse the rest
-				if(key.length == 1)
-				{
-					await kmsSendChar(textArea, key);
-				}
-				else
-				{
-					switch(tool.text)
-					{
-						case "Return":
-							await kmsSendChar(textArea, "\n");
-							break;
-						case "Escape":
-							var ke = new KeyboardEvent("keydown", {keyCode: 0x1b});
-							textArea.dispatchEvent(ke);
-							await yieldHelper(0);
-							ke = new KeyboardEvent("keyup", {keyCode: 0x1b});
-							textArea.dispatchEvent(ke);
-							await yieldHelper(0);
-							break;
-						default:
-							// TODO: Support more key combinations
-							ret = new Error(`Error: Invalid key '${tool.text}'`);
-					}
-				}
-				if(isShift)
-				{
-					var ke = new KeyboardEvent("keyup", {keyCode: 0x10});
-					textArea.dispatchEvent(ke);
-					await yieldHelper(0);
-				}
-				if(isCtrl)
-				{
-					var ke = new KeyboardEvent("keyup", {keyCode: 0x11});
-					textArea.dispatchEvent(ke);
-					await yieldHelper(0);
-				}
-				if(isAlt)
-				{
-					var ke = new KeyboardEvent("keyup", {keyCode: 0x12});
-					textArea.dispatchEvent(ke);
-					await yieldHelper(0);
-				}
-				return ret;
-			}
-			case "wait":
-			{
-				// Wait 2x what the machine expects to compensate for virtualization slowdown
-				await yieldHelper(tool.duration * 2 * 1000);
-				return null;
-			}
-			default:
-			{
-				break;
+				lastScreenshot = dataUrl;
+				return imageContent(dataUrl);
 			}
 		}
-		return new Error("Error: Invalid action");
+		case "mouse_move":
+		{
+			var coord = resolveCoordinate(input.coordinate ?? [], dc);
+			if(coord instanceof Error)
+				return coord;
+			dispatchMouse("mousemove", coord, 0);
+			return null;
+		}
+		case "left_click":
+		case "right_click":
+		{
+			if(input.text)
+				return new Error("Error: Modifier keys on clicks are not supported");
+			var coord = resolveCoordinate(input.coordinate, dc);
+			if(coord instanceof Error)
+				return coord;
+			await clickAt(coord, name == "right_click" ? 2 : 0);
+			return null;
+		}
+		case "type":
+		{
+			var str = input.text;
+			if(typeof str != "string")
+				return new Error("Error: Missing text");
+			for(var i=0;i<str.length;i++)
+				await kmsSendChar(textArea, str[i]);
+			return null;
+		}
+		case "key":
+		{
+			var key = input.text;
+			if(typeof key != "string")
+				return new Error("Error: Missing key");
+			// Support arbitrary order of modifiers
+			var isCtrl = false;
+			var isAlt = false;
+			var isShift = false;
+			while(1)
+			{
+				if(key.startsWith("shift+"))
+				{
+					isShift = true;
+					key = key.substr("shift+".length);
+					var ke = new KeyboardEvent("keydown", {keyCode: 0x10});
+					textArea.dispatchEvent(ke);
+					await yieldHelper(0);
+					continue;
+				}
+				else if(key.startsWith("ctrl+"))
+				{
+					isCtrl = true;
+					key = key.substr("ctrl+".length);
+					var ke = new KeyboardEvent("keydown", {keyCode: 0x11});
+					textArea.dispatchEvent(ke);
+					await yieldHelper(0);
+					continue;
+				}
+				else if(key.startsWith("alt+"))
+				{
+					isAlt = true;
+					key = key.substr("alt+".length);
+					var ke = new KeyboardEvent("keydown", {keyCode: 0x12});
+					textArea.dispatchEvent(ke);
+					await yieldHelper(0);
+					continue;
+				}
+				break;
+			}
+			var ret = null;
+			// Dispatch single chars directly and parse the rest
+			if(key.length == 1)
+			{
+				await kmsSendChar(textArea, key);
+			}
+			else
+			{
+				switch(key)
+				{
+					case "Return":
+						await kmsSendChar(textArea, "\n");
+						break;
+					case "Escape":
+						var ke = new KeyboardEvent("keydown", {keyCode: 0x1b});
+						textArea.dispatchEvent(ke);
+						await yieldHelper(0);
+						ke = new KeyboardEvent("keyup", {keyCode: 0x1b});
+						textArea.dispatchEvent(ke);
+						await yieldHelper(0);
+						break;
+					default:
+						// TODO: Support more key combinations
+						ret = new Error(`Error: Invalid key '${input.text}'`);
+				}
+			}
+			if(isShift)
+			{
+				var ke = new KeyboardEvent("keyup", {keyCode: 0x10});
+				textArea.dispatchEvent(ke);
+				await yieldHelper(0);
+			}
+			if(isCtrl)
+			{
+				var ke = new KeyboardEvent("keyup", {keyCode: 0x11});
+				textArea.dispatchEvent(ke);
+				await yieldHelper(0);
+			}
+			if(isAlt)
+			{
+				var ke = new KeyboardEvent("keyup", {keyCode: 0x12});
+				textArea.dispatchEvent(ke);
+				await yieldHelper(0);
+			}
+			return ret;
+		}
+		case "wait":
+		{
+			var duration = Math.max(0, Math.min(300, Number(input.duration) || 0));
+			// Wait 2x what the machine expects to compensate for virtualization slowdown
+			await yieldHelper(duration * 2 * 1000);
+			return null;
+		}
+		default:
+			return new Error(`Error: Unsupported action '${name}'`);
 	}
-	else
+}
+
+async function handleBashTool(input, term)
+{
+	if(input.restart)
+		return new Error("Error: Restarting the shell is not supported");
+	if(typeof input.command != "string")
+		return new Error("Error: Missing command");
+	var sentinel = "# End of AI command";
+	var buffer = term.buffer.active;
+	// Get the current cursor position
+	var marker = term.registerMarker();
+	var startLine = marker.line;
+	marker.dispose();
+	var ret = new Promise(function(f, r)
 	{
-		// We can get there due to model hallucinations
-		return new Error("Error: Invalid tool syntax");
+		var callbackDisposer = term.onWriteParsed(function()
+		{
+			var curLength = buffer.length;
+			// Accumulate the output and see if the sentinel has been printed
+			var output = "";
+			for(var i=startLine + 1;i<curLength;i++)
+			{
+				var curLine = buffer.getLine(i).translateToString(true, 0, term.cols);
+				if(curLine.indexOf(sentinel) >= 0)
+				{
+					// We are done, cleanup and return
+					callbackDisposer.dispose();
+					return f(output);
+				}
+				output += curLine + "\n";
+			}
+		});
+	});
+	term.input(input.command);
+	term.input("\n");
+	term.input(sentinel);
+	term.input("\n");
+	return ret;
+}
+
+// Run a single tool_use block. Returns null for a plain success, the result content, or an Error.
+export async function handleToolImpl(block, term)
+{
+	var input = block.input || {};
+	if(block.name == "bash")
+		return await handleBashTool(input, term);
+	if(block.toolset_name == "computer")
+	{
+		if(get(displayConfig) == null)
+			return new Error("Error: The display is not available");
+		var ret = await handleComputerTool(block.name, input);
+		// The model may batch several actions in one turn. They used to be separated by a full
+		// model round trip, so give the emulated X server time to catch up before the next one.
+		// 500ms is a first guess, not a measured value.
+		if(block.name != "screenshot" && block.name != "zoom" && !(ret instanceof Error))
+			await yieldHelper(500);
+		return ret;
 	}
+	// We can get there due to model hallucinations
+	return new Error(`Error: Unknown tool '${block.name}'`);
 }
 
 function initialize()
