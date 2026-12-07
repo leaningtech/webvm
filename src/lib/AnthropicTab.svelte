@@ -1,5 +1,5 @@
 <script>
-	import { apiState, setApiKey, addMessage, clearMessageHistory, forceStop, messageList, currentMessage } from '$lib/anthropic.js';
+	import { apiState, setApiKey, checkApiKey, addMessage, clearMessageHistory, forceStop, messageList, currentMessage } from '$lib/anthropic.js';
 	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import PanelButton from './PanelButton.svelte';
@@ -19,6 +19,7 @@
 		if(value == "")
 			return;
 		setApiKey(value);
+		checkApiKey();
 	}
 	function handleMessage(e)
 	{
@@ -88,7 +89,7 @@
 		<div class="h-full w-full">
 			<div class="w-full min-h-full flex flex-col gap-2 justify-end bg-neutral-600" id="message-list">
 				{#each $messageList as item}
-					<p class="{item.role == 'error' ? 'bg-red-900' : 'bg-neutral-700'} p-2 rounded-md whitespace-pre-wrap" class:italic={item.isAction}><i class='fas {item.icon} w-6 mr-2 text-center'></i>{item.text}</p>
+					<p class="{item.role == 'error' ? 'bg-red-900' : item.role == 'info' ? 'bg-green-900' : 'bg-neutral-700'} p-2 rounded-md whitespace-pre-wrap" class:italic={item.isAction}><i class='fas {item.icon} w-6 mr-2 text-center'></i>{item.text}</p>
 				{/each}
 			</div>
 		</div>

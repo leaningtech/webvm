@@ -47,10 +47,50 @@ function clearApiKey()
 	apiState.set("KEY_REQUIRED");
 }
 
+// Check a key the user just entered, instead of waiting for the first prompt to fail.
+// Retrieving the model costs no tokens and also tells us whether the key can use it.
+export async function checkApiKey()
+{
+	try
+	{
+		var model = await client.models.retrieve(MODEL.id);
+		addTransientItem("info", "fa-circle-check", `API key accepted, using ${model.display_name}`, 4000);
+	}
+	catch(e)
+	{
+		if(e instanceof Anthropic.AuthenticationError)
+		{
+			addDisplayItem("error", "fa-triangle-exclamation", "Invalid API key");
+			clearApiKey();
+		}
+		else if(e instanceof Anthropic.NotFoundError)
+		{
+			addDisplayItem("error", "fa-triangle-exclamation", `This API key cannot use ${MODEL.id}`);
+		}
+		// Anything else, such as a network error, will show up again on the first prompt
+	}
+}
+
 function addDisplayItem(role, icon, text, isAction)
 {
-	displayItems.push({role: role, icon: icon, text: text, isAction: !!isAction});
+	var item = {role: role, icon: icon, text: text, isAction: !!isAction};
+	displayItems.push(item);
 	messageList.set(displayItems);
+	return item;
+}
+
+function addTransientItem(role, icon, text, timeoutMs)
+{
+	var item = addDisplayItem(role, icon, text);
+	setTimeout(function()
+	{
+		// The history may have been cleared in the meantime
+		var index = displayItems.indexOf(item);
+		if(index < 0)
+			return;
+		displayItems.splice(index, 1);
+		messageList.set(displayItems);
+	}, timeoutMs);
 }
 
 function describeToolUse(block)
