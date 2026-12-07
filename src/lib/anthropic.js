@@ -72,7 +72,9 @@ function describeToolUse(block)
 		case "type":
 			return ["fa-keyboard", "Type text"];
 		case "key":
-			return ["fa-keyboard", `Key press: ${input.text}`];
+			return ["fa-keyboard", `Key press: ${input.text}` + (input.repeat > 1 ? ` (x${input.repeat})` : "")];
+		case "hold_key":
+			return ["fa-keyboard", `Hold key: ${input.text}`];
 		case "wait":
 			return ["fa-hourglass-half", "Waiting"];
 		default:
@@ -104,7 +106,7 @@ function displayAssistantContent(content)
 
 // Toolset members we do not implement yet, so that the model does not try them
 const unsupportedActions = {};
-for(const name of ["zoom", "middle_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down", "left_mouse_up", "cursor_position", "scroll", "hold_key"])
+for(const name of ["zoom", "middle_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down", "left_mouse_up", "cursor_position", "scroll"])
 	unsupportedActions[name] = { enabled: false };
 
 function buildRequest()
@@ -285,6 +287,12 @@ async function kmsSendChar(textArea, charStr)
 	await yieldHelper(0);
 }
 
+async function kmsSendKeyCode(textArea, type, keyCode)
+{
+	textArea.dispatchEvent(new KeyboardEvent(type, {keyCode: keyCode}));
+	await yieldHelper(0);
+}
+
 function getKmsInputElement()
 {
 	// Find the CheerpX textare, it's attached to the body element
@@ -294,6 +302,106 @@ function getKmsInputElement()
 			return node;
 	}
 	return null;
+}
+
+const modifierKeyCodes = {
+	shift: 0x10,
+	ctrl: 0x11,
+	control: 0x11,
+	alt: 0x12,
+	super: 0x5b,
+	meta: 0x5b,
+	cmd: 0x5b,
+	win: 0x5b,
+};
+
+// X keysym names, as used by the model, to DOM key codes
+const namedKeyCodes = {
+	BackSpace: 0x08,
+	Tab: 0x09,
+	Escape: 0x1b,
+	Prior: 0x21,
+	Page_Up: 0x21,
+	Next: 0x22,
+	Page_Down: 0x22,
+	End: 0x23,
+	Home: 0x24,
+	Left: 0x25,
+	Up: 0x26,
+	Right: 0x27,
+	Down: 0x28,
+	Insert: 0x2d,
+	Delete: 0x2e,
+	F1: 0x70, F2: 0x71, F3: 0x72, F4: 0x73, F5: 0x74, F6: 0x75,
+	F7: 0x76, F8: 0x77, F9: 0x78, F10: 0x79, F11: 0x7a, F12: 0x7b,
+};
+
+const namedChars = {
+	Return: "\n",
+	Enter: "\n",
+	KP_Enter: "\n",
+	space: " ",
+};
+
+// Parse a key combination such as "ctrl+shift+t", modifiers in any order
+function parseKeyCombo(combo)
+{
+	if(typeof combo != "string" || combo.length == 0)
+		return new Error("Error: Missing key");
+	// Split on "+" while keeping a literal "+" as the final key, as in "ctrl++"
+	var parts = combo.endsWith("++") ? combo.slice(0, -2).split("+").concat(["+"]) : combo.split("+");
+	var key = parts.pop();
+	var modifiers = [];
+	for(const mod of parts)
+	{
+		var keyCode = modifierKeyCodes[mod.toLowerCase()];
+		if(keyCode === undefined)
+			return new Error(`Error: Invalid modifier '${mod}' in '${combo}'`);
+		modifiers.push(keyCode);
+	}
+	// A bare modifier is a valid key too
+	var modKeyCode = modifierKeyCodes[key.toLowerCase()];
+	if(modKeyCode !== undefined)
+		return {modifiers: modifiers, keyCode: modKeyCode};
+	if(key.length == 1)
+		return {modifiers: modifiers, char: key};
+	if(namedChars[key] !== undefined)
+		return {modifiers: modifiers, char: namedChars[key]};
+	if(namedKeyCodes[key] !== undefined)
+		return {modifiers: modifiers, keyCode: namedKeyCodes[key]};
+	// TODO: Support more keys
+	return new Error(`Error: Invalid key '${key}' in '${combo}'`);
+}
+
+async function pressModifiers(textArea, modifiers)
+{
+	for(const keyCode of modifiers)
+		await kmsSendKeyCode(textArea, "keydown", keyCode);
+}
+
+async function releaseModifiers(textArea, modifiers)
+{
+	for(var i=modifiers.length-1;i>=0;i--)
+		await kmsSendKeyCode(textArea, "keyup", modifiers[i]);
+}
+
+// Press a parsed key, holding it for the given time. Chars go through the textarea value,
+// which is how CheerpX receives text, so they cannot be held.
+async function pressKey(textArea, parsed, holdMs)
+{
+	await pressModifiers(textArea, parsed.modifiers);
+	if(parsed.char !== undefined)
+	{
+		await kmsSendChar(textArea, parsed.char);
+	}
+	else
+	{
+		await kmsSendKeyCode(textArea, "keydown", parsed.keyCode);
+		if(holdMs)
+			await yieldHelper(holdMs);
+		await kmsSendKeyCode(textArea, "keyup", parsed.keyCode);
+	}
+	await releaseModifiers(textArea, parsed.modifiers);
 }
 
 function checkCoordinate(coord, dc)
@@ -431,89 +539,33 @@ async function handleComputerTool(name, input)
 		}
 		case "key":
 		{
-			var key = input.text;
-			if(typeof key != "string")
-				return new Error("Error: Missing key");
-			// Support arbitrary order of modifiers
-			var isCtrl = false;
-			var isAlt = false;
-			var isShift = false;
-			while(1)
+			var parsed = parseKeyCombo(input.text);
+			if(parsed instanceof Error)
+				return parsed;
+			var repeat = Math.max(1, Math.min(100, Math.round(Number(input.repeat) || 1)));
+			for(var i=0;i<repeat;i++)
+				await pressKey(textArea, parsed, 0);
+			return null;
+		}
+		case "hold_key":
+		{
+			var parsed = parseKeyCombo(input.text);
+			if(parsed instanceof Error)
+				return parsed;
+			var duration = Math.max(0, Math.min(300, Number(input.duration) || 0));
+			if(parsed.char !== undefined)
 			{
-				if(key.startsWith("shift+"))
-				{
-					isShift = true;
-					key = key.substr("shift+".length);
-					var ke = new KeyboardEvent("keydown", {keyCode: 0x10});
-					textArea.dispatchEvent(ke);
-					await yieldHelper(0);
-					continue;
-				}
-				else if(key.startsWith("ctrl+"))
-				{
-					isCtrl = true;
-					key = key.substr("ctrl+".length);
-					var ke = new KeyboardEvent("keydown", {keyCode: 0x11});
-					textArea.dispatchEvent(ke);
-					await yieldHelper(0);
-					continue;
-				}
-				else if(key.startsWith("alt+"))
-				{
-					isAlt = true;
-					key = key.substr("alt+".length);
-					var ke = new KeyboardEvent("keydown", {keyCode: 0x12});
-					textArea.dispatchEvent(ke);
-					await yieldHelper(0);
-					continue;
-				}
-				break;
-			}
-			var ret = null;
-			// Dispatch single chars directly and parse the rest
-			if(key.length == 1)
-			{
-				await kmsSendChar(textArea, key);
+				// Text goes through the textarea value, so we can only hold the modifiers
+				await pressModifiers(textArea, parsed.modifiers);
+				await kmsSendChar(textArea, parsed.char);
+				await yieldHelper(duration * 1000);
+				await releaseModifiers(textArea, parsed.modifiers);
 			}
 			else
 			{
-				switch(key)
-				{
-					case "Return":
-						await kmsSendChar(textArea, "\n");
-						break;
-					case "Escape":
-						var ke = new KeyboardEvent("keydown", {keyCode: 0x1b});
-						textArea.dispatchEvent(ke);
-						await yieldHelper(0);
-						ke = new KeyboardEvent("keyup", {keyCode: 0x1b});
-						textArea.dispatchEvent(ke);
-						await yieldHelper(0);
-						break;
-					default:
-						// TODO: Support more key combinations
-						ret = new Error(`Error: Invalid key '${input.text}'`);
-				}
+				await pressKey(textArea, parsed, duration * 1000);
 			}
-			if(isShift)
-			{
-				var ke = new KeyboardEvent("keyup", {keyCode: 0x10});
-				textArea.dispatchEvent(ke);
-				await yieldHelper(0);
-			}
-			if(isCtrl)
-			{
-				var ke = new KeyboardEvent("keyup", {keyCode: 0x11});
-				textArea.dispatchEvent(ke);
-				await yieldHelper(0);
-			}
-			if(isAlt)
-			{
-				var ke = new KeyboardEvent("keyup", {keyCode: 0x12});
-				textArea.dispatchEvent(ke);
-				await yieldHelper(0);
-			}
-			return ret;
+			return null;
 		}
 		case "wait":
 		{
