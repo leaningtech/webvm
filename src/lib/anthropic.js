@@ -9,8 +9,9 @@ import Anthropic from '@anthropic-ai/sdk';
 // results for Sonnet 5.5 are at "high", which is also its default.
 const MODEL = { id: "claude-sonnet-5-5", effort: "high" };
 // Progress notes between tool calls come back as thinking blocks on this model, and are
-// only readable with the "updates" display.
-const BETAS = ["thinking-display-updates-2026-08-18"];
+// only readable with the "updates" display. Context management keeps old screenshots
+// from piling up.
+const BETAS = ["thinking-display-updates-2026-08-18", "context-management-2025-06-27"];
 const SYSTEM_PROMPT = "You are running on a virtualized machine. Wait some extra time after all operations to compensate for slowdown.";
 // Exact text the API expects for the actions of a batch that follow a failed one
 const SKIPPED_ACTION = "Not executed: an earlier computer action in this turn failed.";
@@ -121,6 +122,18 @@ function buildRequest()
 		// itself hidden. Without it, the notes come back as empty thinking blocks.
 		thinking: { type: "adaptive", display: "updates" },
 		output_config: { effort: MODEL.effort },
+		// Cache the conversation so far, every turn resends it
+		cache_control: { type: "ephemeral" },
+		// Clear old tool results (mostly screenshots) on the server once the conversation grows.
+		// We keep 10 recent results since a single batch of clicks and keys can easily produce
+		// more than the default 3, and that would drop the last screenshot. Clearing invalidates
+		// the cache, so make sure each clear is worth it.
+		context_management: { edits: [{
+			type: "clear_tool_uses_20250919",
+			trigger: { type: "input_tokens", value: 60000 },
+			keep: { type: "tool_uses", value: 10 },
+			clear_at_least: { type: "input_tokens", value: 20000 },
+		}]},
 		betas: BETAS,
 	};
 }
