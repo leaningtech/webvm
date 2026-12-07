@@ -75,6 +75,14 @@ function describeToolUse(block)
 			return ["fa-computer-mouse", `Double click${at}`];
 		case "triple_click":
 			return ["fa-computer-mouse", `Triple click${at}`];
+		case "left_click_drag":
+			return ["fa-hand-pointer", `Drag to (${input.coordinate})`];
+		case "left_mouse_down":
+			return ["fa-computer-mouse", "Mouse button down"];
+		case "left_mouse_up":
+			return ["fa-computer-mouse", "Mouse button up"];
+		case "cursor_position":
+			return ["fa-arrow-pointer", "Cursor position"];
 		case "type":
 			return ["fa-keyboard", "Type text"];
 		case "key":
@@ -112,7 +120,7 @@ function displayAssistantContent(content)
 
 // Toolset members we do not implement yet, so that the model does not try them
 const unsupportedActions = {};
-for(const name of ["zoom", "left_click_drag", "left_mouse_down", "left_mouse_up", "cursor_position", "scroll"])
+for(const name of ["zoom", "scroll"])
 	unsupportedActions[name] = { enabled: false };
 
 function buildRequest()
@@ -565,6 +573,49 @@ async function handleComputerTool(name, input)
 			await clickAt(coord, button, count);
 			await releaseModifiers(textArea, modifiers);
 			return null;
+		}
+		case "left_click_drag":
+		{
+			var start = resolveCoordinate(input.start_coordinate ?? [], dc);
+			if(start instanceof Error)
+				return start;
+			var end = resolveCoordinate(input.coordinate ?? [], dc);
+			if(end instanceof Error)
+				return end;
+			var modifiers = parseModifiers(input.text);
+			if(modifiers instanceof Error)
+				return modifiers;
+			await pressModifiers(textArea, modifiers);
+			dispatchMouse("mousemove", start, 0);
+			dispatchMouse("mousedown", start, 0);
+			// Move in steps, some applications ignore a drag that jumps straight to the target
+			var steps = 10;
+			for(var i=1;i<=steps;i++)
+			{
+				await yieldHelper(20);
+				var x = Math.round(start[0] + (end[0] - start[0]) * i / steps);
+				var y = Math.round(start[1] + (end[1] - start[1]) * i / steps);
+				dispatchMouse("mousemove", [x, y], 0);
+			}
+			// Same debouncing concern as for clicks
+			await yieldHelper(60);
+			dispatchMouse("mouseup", end, 0);
+			await releaseModifiers(textArea, modifiers);
+			return null;
+		}
+		case "left_mouse_down":
+		case "left_mouse_up":
+		{
+			if(cursorPos == null)
+				return new Error("Error: Cursor position is unknown, use mouse_move first");
+			dispatchMouse(name == "left_mouse_down" ? "mousedown" : "mouseup", cursorPos, 0);
+			return null;
+		}
+		case "cursor_position":
+		{
+			if(cursorPos == null)
+				return new Error("Error: Cursor position is unknown, use mouse_move first");
+			return `[${cursorPos[0]}, ${cursorPos[1]}]`;
 		}
 		case "type":
 		{
