@@ -69,6 +69,12 @@ function describeToolUse(block)
 			return ["fa-computer-mouse", `Left click${at}`];
 		case "right_click":
 			return ["fa-computer-mouse", `Right click${at}`];
+		case "middle_click":
+			return ["fa-computer-mouse", `Middle click${at}`];
+		case "double_click":
+			return ["fa-computer-mouse", `Double click${at}`];
+		case "triple_click":
+			return ["fa-computer-mouse", `Triple click${at}`];
 		case "type":
 			return ["fa-keyboard", "Type text"];
 		case "key":
@@ -106,7 +112,7 @@ function displayAssistantContent(content)
 
 // Toolset members we do not implement yet, so that the model does not try them
 const unsupportedActions = {};
-for(const name of ["zoom", "middle_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down", "left_mouse_up", "cursor_position", "scroll"])
+for(const name of ["zoom", "left_click_drag", "left_mouse_down", "left_mouse_up", "cursor_position", "scroll"])
 	unsupportedActions[name] = { enabled: false };
 
 function buildRequest()
@@ -343,6 +349,22 @@ const namedChars = {
 	space: " ",
 };
 
+// Parse the modifiers that can accompany mouse actions, such as "ctrl+shift"
+function parseModifiers(text)
+{
+	var modifiers = [];
+	if(!text)
+		return modifiers;
+	for(const mod of text.split("+"))
+	{
+		var keyCode = modifierKeyCodes[mod.toLowerCase()];
+		if(keyCode === undefined)
+			return new Error(`Error: Invalid modifier '${mod}'`);
+		modifiers.push(keyCode);
+	}
+	return modifiers;
+}
+
 // Parse a key combination such as "ctrl+shift+t", modifiers in any order
 function parseKeyCombo(combo)
 {
@@ -442,13 +464,21 @@ function dispatchMouse(type, coord, button)
 		cursorPos = coord;
 }
 
-async function clickAt(coord, button)
+async function clickAt(coord, button, count)
 {
 	dispatchMouse("mousemove", coord, 0);
-	dispatchMouse("mousedown", coord, button);
-	// This delay prevent X11 logic from debouncing the mouseup
-	await yieldHelper(60);
-	dispatchMouse("mouseup", coord, button);
+	for(var i=0;i<count;i++)
+	{
+		if(i > 0)
+		{
+			// Same as below, but between clicks. Still well under the usual X double click interval.
+			await yieldHelper(60);
+		}
+		dispatchMouse("mousedown", coord, button);
+		// This delay prevent X11 logic from debouncing the mouseup
+		await yieldHelper(60);
+		dispatchMouse("mouseup", coord, button);
+	}
 }
 
 // Draw a region of the display, in screenshot coordinates, scaled to the given size
@@ -519,13 +549,21 @@ async function handleComputerTool(name, input)
 		}
 		case "left_click":
 		case "right_click":
+		case "middle_click":
+		case "double_click":
+		case "triple_click":
 		{
-			if(input.text)
-				return new Error("Error: Modifier keys on clicks are not supported");
 			var coord = resolveCoordinate(input.coordinate, dc);
 			if(coord instanceof Error)
 				return coord;
-			await clickAt(coord, name == "right_click" ? 2 : 0);
+			var modifiers = parseModifiers(input.text);
+			if(modifiers instanceof Error)
+				return modifiers;
+			var button = name == "right_click" ? 2 : name == "middle_click" ? 1 : 0;
+			var count = name == "double_click" ? 2 : name == "triple_click" ? 3 : 1;
+			await pressModifiers(textArea, modifiers);
+			await clickAt(coord, button, count);
+			await releaseModifiers(textArea, modifiers);
 			return null;
 		}
 		case "type":
