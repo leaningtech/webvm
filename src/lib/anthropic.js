@@ -6,9 +6,15 @@ import { tryPlausible } from '$lib/plausible.js';
 import Anthropic from '@anthropic-ai/sdk';
 
 // Effort levels are calibrated per model, so they travel together. Anthropic's computer use
-// results for Sonnet 5.5 are at "high", which is also its default.
-const MODEL = { id: "claude-sonnet-5-5", effort: "high" };
-// Progress notes between tool calls come back as thinking blocks on this model, and are
+// results for Sonnet 5.5 are at "high", which is also its default. Opus 5.5 at its default
+// "medium" already matches what Opus 5 reached at much higher effort, and it costs twice as
+// much per token, so we stay there.
+const MODELS = {
+	sonnet: { id: "claude-sonnet-5-5", effort: "high" },
+	opus: { id: "claude-opus-5-5", effort: "medium" },
+};
+const DEFAULT_MODEL = "sonnet";
+// Progress notes between tool calls come back as thinking blocks on these models, and are
 // only readable with the "updates" display. Context management keeps old screenshots
 // from piling up.
 const BETAS = ["thinking-display-updates-2026-08-18", "context-management-2025-06-27"];
@@ -51,9 +57,10 @@ function clearApiKey()
 // Retrieving the model costs no tokens and also tells us whether the key can use it.
 export async function checkApiKey()
 {
+	var modelId = currentModel().id;
 	try
 	{
-		var model = await client.models.retrieve(MODEL.id);
+		var model = await client.models.retrieve(modelId);
 		addTransientItem("info", "fa-circle-check", `API key accepted, using ${model.display_name}`, 4000);
 	}
 	catch(e)
@@ -65,10 +72,27 @@ export async function checkApiKey()
 		}
 		else if(e instanceof Anthropic.NotFoundError)
 		{
-			addDisplayItem("error", "fa-triangle-exclamation", `This API key cannot use ${MODEL.id}`);
+			addDisplayItem("error", "fa-triangle-exclamation", `This API key cannot use ${modelId}`);
 		}
 		// Anything else, such as a network error, will show up again on the first prompt
 	}
+}
+
+function currentModel()
+{
+	return MODELS[get(selectedModel)];
+}
+
+// The model can only change before the first prompt. The API would accept a switch later on,
+// but it silently drops the thinking blocks the new model cannot read (every Opus block when
+// going back to Sonnet) and the cache starts over, and the panel could not tell which model
+// wrote what.
+export function setModel(key)
+{
+	if(!MODELS[key] || get(conversationStarted))
+		return;
+	selectedModel.set(key);
+	localStorage.setItem("anthropic-model", key);
 }
 
 function addDisplayItem(role, icon, text, isAction)
@@ -163,12 +187,13 @@ function displayAssistantContent(content)
 function buildRequest()
 {
 	var dc = get(displayConfig);
+	var model = currentModel();
 	// CheerpX does not handle wheel events, so scrolling would silently do nothing. With the
 	// member disabled the model falls back to the keyboard, such as Page_Up and Page_Down.
 	var computerTool = { type: "computer_toolset_20260801", configs: { scroll: { enabled: false } } };
 	var tool = dc ? computerTool : { type: "bash_20250124", name: "bash" };
 	return {
-		model: MODEL.id,
+		model: model.id,
 		// Streaming avoids HTTP timeouts on long turns, so we can afford a generous cap
 		max_tokens: 64000,
 		system: SYSTEM_PROMPT,
@@ -177,7 +202,7 @@ function buildRequest()
 		// "updates" returns short progress notes between tool calls and keeps the reasoning
 		// itself hidden. Without it, the notes come back as empty thinking blocks.
 		thinking: { type: "adaptive", display: "updates" },
-		output_config: { effort: MODEL.effort },
+		output_config: { effort: model.effort },
 		// Cache the conversation so far, every turn resends it
 		cache_control: { type: "ephemeral" },
 		// Clear old tool results (mostly screenshots) on the server once the conversation grows.
@@ -294,6 +319,7 @@ async function runConversation(handleTool)
 export function addMessage(text, handleTool)
 {
 	messages.push({role: "user", content: text});
+	conversationStarted.set(true);
 	addDisplayItem("user", "fa-user", text);
 	runConversation(handleTool);
 	tryPlausible("ClaudeAI Use");
@@ -301,6 +327,7 @@ export function addMessage(text, handleTool)
 
 export function clearMessageHistory() {
 	messages.length = 0;
+	conversationStarted.set(false);
 	displayItems.length = 0;
 	messageList.set(displayItems);
 	cursorPos = null;
@@ -789,6 +816,9 @@ export async function handleToolImpl(block, term)
 
 function initialize()
 {
+	var savedModel = localStorage.getItem("anthropic-model");
+	if(MODELS[savedModel])
+		selectedModel.set(savedModel);
 	var savedApiKey = localStorage.getItem("anthropic-api-key");
 	if(savedApiKey)
 		setApiKey(savedApiKey);
@@ -798,6 +828,9 @@ export const apiState = writable("KEY_REQUIRED");
 export const messageList = writable(displayItems);
 export const currentMessage = writable("");
 export const displayConfig = writable(null);
+export const selectedModel = writable(DEFAULT_MODEL);
+// Tracks the API history, not the panel, which also shows key notes and errors
+export const conversationStarted = writable(false);
 
 if(browser)
 	initialize();

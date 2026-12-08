@@ -1,5 +1,5 @@
 <script>
-	import { apiState, setApiKey, checkApiKey, addMessage, clearMessageHistory, forceStop, messageList, currentMessage } from '$lib/anthropic.js';
+	import { apiState, selectedModel, setModel, conversationStarted, setApiKey, checkApiKey, addMessage, clearMessageHistory, forceStop, messageList, currentMessage } from '$lib/anthropic.js';
 	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import PanelButton from './PanelButton.svelte';
@@ -8,6 +8,10 @@
 	import html2canvas from 'html2canvas-pro';
 	export let handleTool;
 	let stopRequested = false;
+	const modelOptions = [
+		{ key: "sonnet", text: "Sonnet", tooltip: "Claude Sonnet 5.5: faster and cheaper" },
+		{ key: "opus", text: "Opus", tooltip: "Claude Opus 5.5: more capable, twice the cost" },
+	];
 	function handleKeyEnter(e)
 	{
 		if(e.key != "Enter")
@@ -80,6 +84,17 @@
 <p>WebVM is integrated with Claude by Anthropic AI. You can prompt the AI to control the system.</p>
 <p>You need to provide your API key. The key is only saved locally to your browser.</p>
 <div class="flex grow flex-col overflow-y-hidden gap-2">
+	<p class="flex flex-row gap-2">
+		<span class="mr-auto flex items-center">Model</span>
+		<!-- Once the conversation starts the selected model stays highlighted, so it is clear
+		     which one is answering -->
+		{#each modelOptions as option}
+			<SmallButton buttonText={option.text}
+				buttonTooltip={$conversationStarted ? "Clear the conversation history to change model" : option.tooltip}
+				bgColor={$selectedModel == option.key ? "bg-neutral-500" : $conversationStarted ? "bg-neutral-700 opacity-50" : "bg-neutral-700"}
+				clickHandler={$conversationStarted ? null : () => setModel(option.key)}></SmallButton>
+		{/each}
+	</p>
 	<p class="flex flex-row gap-2">
 		<span class="mr-auto flex items-center">Conversation history</span>
 		<SmallButton buttonIcon="fa-solid fa-download" clickHandler={handleDownload} buttonTooltip="Save conversation as image"></SmallButton>
