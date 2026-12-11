@@ -7,6 +7,7 @@
 	import '@xterm/xterm/css/xterm.css'
 	import '@fortawesome/fontawesome-free/css/all.min.css'
 	import { createNetworkInterface, setVM } from '$lib/network.js'
+	import { attachWorkspace } from '$lib/workspace.js'
 	import { cpuActivity, diskActivity, cpuPercentage, diskLatency } from '$lib/activities.js'
 	import { introMessage, errorMessage, unexpectedErrorMessage } from '$lib/messages.js'
 	import { displayConfig, handleToolImpl } from '$lib/anthropic.js'
@@ -24,6 +25,7 @@
 	var fitAddon = null;
 	var cxReadFunc = null;
 	var blockCache = null;
+	var exportDevice = null;
 	var processCount = 0;
 	var curVT = 0;
 	var sideBarPinned = false;
@@ -285,6 +287,8 @@
 		var webDevice = await CheerpX.WebDevice.create("");
 		var documentsDevice = await CheerpX.WebDevice.create("documents");
 		var dataDevice = await CheerpX.DataDevice.create();
+		// Readable from JavaScript: files copied here can be downloaded by the Workspace tab
+		exportDevice = await CheerpX.IDBDevice.create(cacheId + "_export");
 		var mountPoints = [
 			// The root filesystem, as an Ext2 image
 			{type:"ext2", dev:overlayDevice, path:"/"},
@@ -301,7 +305,9 @@
 			// The Linux 'sysfs' filesystem which is used to enumerate emulated devices
 			{type:"sys", path:"/sys"},
 			// Convenient access to sample documents in the user directory
-			{type:"dir", dev:documentsDevice, path:"/home/user/documents"}
+			{type:"dir", dev:documentsDevice, path:"/home/user/documents"},
+			// Writable drop folder used by the Workspace tab to move files out of the VM
+			{type:"dir", dev:exportDevice, path:"/home/user/workspace"}
 		];
 		try
 		{
@@ -314,6 +320,7 @@
 			return;
 		}
 		setVM(cx);
+		attachWorkspace({ vm: cx, dataDevice, exportDevice, diskImageType: configObj.diskImageType });
 		cx.registerCallback("cpuActivity", cpuCallback);
 		cx.registerCallback("diskActivity", hddCallback);
 		cx.registerCallback("diskLatency", latencyCallback);
@@ -339,6 +346,9 @@
 		if(blockCache == null)
 			return;
 		await blockCache.reset();
+		// The export drop folder is a separate device, otherwise its files survive the reset
+		if(exportDevice != null)
+			await exportDevice.reset();
 		location.reload();
 	}
 	async function handleTool(tool)
