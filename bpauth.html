@@ -24,16 +24,28 @@
 			// this window's history entry.
 			history.replaceState(null, "", location.pathname);
 			const message = document.getElementById("message");
+			// Queues the events until the Plausible script below loads, as its
+			// own snippet does. The script sends location.href with each event,
+			// which is why it only runs after the key is out of the URL.
+			window.plausible = window.plausible || function() { (window.plausible.q = window.plausible.q || []).push(arguments); };
 			if(sessionToken)
 			{
 				new BroadcastChannel("browserpod-login").postMessage({ type: "AUTH_SUCCESS", sessionToken, nonce });
 				message.textContent = "Signed in. You can close this window.";
-				setTimeout(() => window.close(), 200);
+				// The event goes out over a plain XHR, which closing the window
+				// would cancel, so close once it is sent. An ad-blocker can keep
+				// the script from loading at all, hence the fallback.
+				const close = () => window.close();
+				plausible("BrowserPod auth returned", { callback: close });
+				setTimeout(close, 2000);
 			}
 			else
 			{
 				message.textContent = "No session key was returned.";
+				plausible("BrowserPod auth no key");
 			}
 		</script>
+		<!-- The manual variant sends no pageview, which would count the popup as a visit of its own -->
+		<script data-domain="webvm.io" src="https://plausible.leaningtech.com/js/script.manual.js"></script>
 	</body>
 </html>
