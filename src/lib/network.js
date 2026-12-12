@@ -386,6 +386,7 @@ function requestSessionKey()
 		const popup = window.open(loginUrl, "browserpod-login", "width=600,height=700");
 		if(!popup)
 		{
+			tryPlausible("BrowserPod popup blocked");
 			reject(new Error("Popup blocked, allow popups for this site to sign in"));
 			return;
 		}
