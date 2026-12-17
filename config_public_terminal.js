@@ -1,5 +1,5 @@
 // The root OS image location, change to local filepath if serving locally
-export const diskImageUrl = "wss://disks.webvm.io/debian_buster_large_permis_fixed_01-06-2026.ext2";
+export const diskImageUrl = "wss://disks.webvm.io/debian_bookworm_10122026.ext2";
 // The root filesystem backend type use "cloud" for serving remotely or "bytes" for serving locally
 export const diskImageType = "cloud";
 // Print an introduction message about the technology

@@ -33,6 +33,13 @@
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
+		<!-- The prerendered page is an empty shell until the VM boots in onMount, so describe it for crawlers and agents that read the raw HTML -->
+		<noscript>
+			<h1>WebVM: Linux virtualization in WebAssembly</h1>
+			<p>WebVM is an x86 Linux virtual machine that runs entirely in the browser, powered by the <a href="https://cheerpx.io/">CheerpX</a> virtualization engine. There is no server-side VM: everything runs client side, so this page cannot be used without a browser.</p>
+			<p>It needs JavaScript, WebAssembly and SharedArrayBuffer (cross-origin isolation) to start. Please enable JavaScript or open this page in a recent browser.</p>
+			<p>Source code, documentation and instructions to deploy your own WebVM: <a href="https://github.com/leaningtech/webvm">github.com/leaningtech/webvm</a></p>
+		</noscript>
 		<div style="display: contents">%sveltekit.body%</div>
 	</body>
 </html>

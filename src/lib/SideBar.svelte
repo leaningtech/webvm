@@ -104,7 +104,7 @@
 				<slot></slot>
 			</InformationTab>
 		{:else if activeInfo === 'Networking'}
-			<NetworkingTab on:connect/>
+			<NetworkingTab/>
 		{:else if activeInfo === 'CPU'}
 			<CpuTab/>
 		{:else if activeInfo === 'Disk'}
@@ -119,8 +119,6 @@
 			<GitHubTab/>
 		{:else if activeInfo === 'BrowserCode'}
 			<BrowserCodeTab/>
-		{:else}
-			<p>TODO: {activeInfo}</p>
 		{/if}
 
 		<div class="mt-auto text-sm text-gray-300">
@@ -132,7 +130,7 @@
 			</div>
 			<hr class="border-t border-solid border-gray-300">
 			<div class="pt-1 pb-1">
-				<a href="https://leaningtech.com/" target="”_blank”">© 2022-2025 Leaning Technologies</a>
+				<a href="https://leaningtech.com/" target="_blank">© 2022-2026 Leaning Technologies</a>
 			</div>
 		</div>
 	</div>
