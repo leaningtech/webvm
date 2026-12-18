@@ -1,6 +1,7 @@
 import { get, writable } from 'svelte/store';
-import { EXPORT_DIR } from './workspace-config.js';
 import { baseName, parentDir, shellSafeName } from './paths.js';
+
+export const EXPORT_DIR = '/workspace';
 
 // Handles to the live VM and the two devices that JavaScript can talk to.
 // CheerpX gives no JS access to the ext2 root, so imports go through the
@@ -11,10 +12,13 @@ export const workspace = writable({
 	dataDevice: null,
 	exportDevice: null,
 	diskImageType: null,
+	uid: undefined,
+	gid: undefined,
+	homeDir: '/home/user',
 });
 
-export function attachWorkspace(devices) {
-	workspace.set({ ...devices, ready: true });
+export function attachWorkspace({ homeDir, ...devices }) {
+	workspace.set({ ...devices, homeDir: homeDir || '/home/user', ready: true });
 }
 
 function requireReady() {
@@ -33,13 +37,15 @@ function downloadBlob(blob, name) {
 }
 
 async function copyIntoHome(name) {
-	const { vm } = requireReady();
-	const res = await vm.run('/bin/cp', [`/data/${name}`, `/home/user/${name}`]);
+	const { vm, uid, gid, homeDir } = requireReady();
+	const res = await vm.run('/bin/cp', [`/data/${name}`, `${homeDir}/${name}`], { uid, gid });
 	if (res.status !== 0) throw new Error(`cp ${name} exited with ${res.status}`);
+	const chmod = await vm.run('/bin/chmod', ['666', `${homeDir}/${name}`], { uid: 0, gid: 0 });
+	if (chmod.status !== 0) throw new Error(`chmod ${name} exited with ${chmod.status}`);
 	return name;
 }
 
-// Upload one File (binary-safe) and copy it from /data into the persistent home.
+// Upload one File (binary-safe) and copy it from /data into the terminal's working directory.
 export async function importFile(file) {
 	const { dataDevice } = requireReady();
 	const name = shellSafeName(file.name);
@@ -53,7 +59,7 @@ export async function importFiles(files) {
 	return imported;
 }
 
-// Save a text snippet from the UI into /home/user, e.g. pasted code.
+// Save a text snippet from the UI into the terminal's working directory, e.g. pasted code.
 export async function saveSnippet(name, text) {
 	const { dataDevice } = requireReady();
 	const safe = shellSafeName(name);
@@ -94,12 +100,7 @@ export async function copyText(text) {
 
 export async function storageStatus() {
 	const estimate = (await navigator.storage?.estimate?.()) || {};
-	const persisted = (await navigator.storage?.persisted?.()) || false;
-	return { usage: estimate.usage ?? null, quota: estimate.quota ?? null, persisted };
-}
-
-export async function requestPersistence() {
-	return await navigator.storage?.persist?.() ?? false;
+	return { usage: estimate.usage ?? null, quota: estimate.quota ?? null };
 }
 
 export function formatBytes(n) {

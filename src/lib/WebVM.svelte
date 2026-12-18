@@ -7,7 +7,7 @@
 	import '@xterm/xterm/css/xterm.css'
 	import '@fortawesome/fontawesome-free/css/all.min.css'
 	import { createNetworkInterface, setVM } from '$lib/network.js'
-	import { attachWorkspace } from '$lib/workspace.js'
+	import { attachWorkspace, EXPORT_DIR } from '$lib/workspace.js'
 	import { cpuActivity, diskActivity, cpuPercentage, diskLatency } from '$lib/activities.js'
 	import { introMessage, errorMessage, unexpectedErrorMessage } from '$lib/messages.js'
 	import { displayConfig, handleToolImpl } from '$lib/anthropic.js'
@@ -307,7 +307,7 @@
 			// Convenient access to sample documents in the user directory
 			{type:"dir", dev:documentsDevice, path:"/home/user/documents"},
 			// Writable drop folder used by the Workspace tab to move files out of the VM
-			{type:"dir", dev:exportDevice, path:"/home/user/workspace"}
+			{type:"dir", dev:exportDevice, path:EXPORT_DIR}
 		];
 		try
 		{
@@ -320,7 +320,8 @@
 			return;
 		}
 		setVM(cx);
-		attachWorkspace({ vm: cx, dataDevice, exportDevice, diskImageType: configObj.diskImageType });
+		attachWorkspace({ vm: cx, dataDevice, exportDevice, diskImageType: configObj.diskImageType,
+			uid: configObj.opts.uid, gid: configObj.opts.gid, homeDir: configObj.opts.cwd });
 		cx.registerCallback("cpuActivity", cpuCallback);
 		cx.registerCallback("diskActivity", hddCallback);
 		cx.registerCallback("diskLatency", latencyCallback);
