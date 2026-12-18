@@ -4,8 +4,7 @@
 	"private": true,
 	"scripts": {
 		"dev": "vite dev",
-		"build": "vite build",
-		"test": "node --test test/"
+		"build": "vite build"
 	},
 	"devDependencies": {
 		"@anthropic-ai/sdk": "^1.18.0",

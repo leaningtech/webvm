@@ -2,14 +2,13 @@
 	import { onMount, createEventDispatcher } from 'svelte';
 	import PanelButton from './PanelButton.svelte';
 	import SmallButton from './SmallButton.svelte';
-	import { EXPORT_DIR } from './workspace-config.js';
 	import {
+		EXPORT_DIR,
 		workspace,
 		importFiles,
 		saveSnippet,
 		exportPath,
 		storageStatus,
-		requestPersistence,
 		formatBytes,
 	} from './workspace.js';
 
@@ -25,7 +24,6 @@
 	let messageError = false;
 	let usage = null;
 	let quota = null;
-	let persisted = false;
 	let resetState = 'START';
 	let snippetName = 'snippet.txt';
 	let snippetText = '';
@@ -42,7 +40,7 @@
 
 	async function refreshStorage() {
 		try {
-			({ usage, quota, persisted } = await storageStatus());
+			({ usage, quota } = await storageStatus());
 		} catch {
 			// storage APIs are optional; the panel still works without them
 		}
@@ -67,7 +65,7 @@
 		if (!files.length) return;
 		withBusy(async () => {
 			const names = await importFiles(files);
-			notify(`Imported ${names.length} file(s) into /home/user: ${names.join(', ')}`);
+			notify(`Imported ${names.length} file(s) into ${$workspace.homeDir}: ${names.join(', ')}`);
 		});
 	}
 
@@ -76,7 +74,7 @@
 		if (!files.length) return;
 		withBusy(async () => {
 			const names = await importFiles(files);
-			notify(`Imported ${names.length} file(s) into /home/user: ${names.join(', ')}`);
+			notify(`Imported ${names.length} file(s) into ${$workspace.homeDir}: ${names.join(', ')}`);
 		});
 	}
 
@@ -84,7 +82,7 @@
 		if (snippetText.trim() === '') return notify('Paste some text first', true);
 		withBusy(async () => {
 			const name = await saveSnippet(snippetName, snippetText);
-			notify(`Saved /home/user/${name}${name.endsWith('.sh') ? ' (run: sh ' + name + ')' : ''}`);
+			notify(`Saved ${$workspace.homeDir}/${name}${name.endsWith('.sh') ? ' (run: sh ' + name + ')' : ''}`);
 		});
 	}
 
@@ -99,13 +97,6 @@
 		withBusy(async () => {
 			const name = await exportPath(exportFolder, true);
 			notify(`Downloaded ${name}`);
-		});
-	}
-
-	function handleKeepData() {
-		withBusy(async () => {
-			persisted = await requestPersistence();
-			notify(persisted ? 'The browser will keep this VM data' : 'Request denied, data may be evicted', !persisted);
 		});
 	}
 
@@ -135,14 +126,6 @@
 	<p class="text-sm">
 		<span class="font-bold">Storage: </span>
 		{usage === null ? 'unknown' : `${formatBytes(usage)} used of ${formatBytes(quota)}`}
-		{#if !persisted}
-			<SmallButton
-				buttonIcon="fa-solid fa-shield-halved"
-				buttonText="Keep data"
-				buttonTooltip="Ask the browser not to evict VM data"
-				clickHandler={busy || !ready() ? null : handleKeepData}
-			/>
-		{/if}
 	</p>
 
 	<div class="flex flex-col gap-1">
@@ -158,7 +141,7 @@
 		<PanelButton
 			buttonIcon="fa-solid fa-upload"
 			buttonText="Upload files"
-			buttonTooltip="Copies into /home/user, or drop files on this panel"
+			buttonTooltip="Copies into {$workspace.homeDir}, or drop files on this panel"
 			clickHandler={busy || !ready() ? null : () => fileInput.click()}
 		/>
 	</div>
@@ -180,7 +163,7 @@
 		<div class="flex flex-row gap-1">
 			<SmallButton
 				buttonIcon="fa-solid fa-floppy-disk"
-				buttonText="Save to /home/user"
+				buttonText="Save to {$workspace.homeDir}"
 				clickHandler={busy || !ready() ? null : handleSnippet}
 			/>
 			<SmallButton
